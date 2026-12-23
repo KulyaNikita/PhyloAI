@@ -248,7 +248,11 @@ phyloai train --help
 
 ## Credits and citation
 
-PhyloAI builds on [DeepNNPhylogeny (Kulikov et al., 2024)](https://doi.org/10.1016/j.ympev.2024.108181).
+When using PhyloAI on protein alignments please cite:
+- Kulikov N., Irisarri I., Mayer C., (2026) PhyloAI: Feature Space Complexity Reduction for Amino Acid Quartet Tree Reconstruction and Scalable Phylogenetic Tree Inference. bioRxiv 2026.12.20.775597; https://doi.org/10.64898/2026.12.20.775597
+
+When using a previous generation of models (DeepNNPhylogeny) please cite: [Kulikov et al., 2024](https://doi.org/10.1016/j.ympev.2024.108181).
+
 Please also cite the tools used in your analysis:
 
 - [ModelDetector](https://academic.oup.com/jeb/article/38/1/129/7901717):
