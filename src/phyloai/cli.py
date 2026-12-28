@@ -21,7 +21,7 @@ COMMANDS = {
     "simulate": ("phyloai.simulate", "main",
                  "Simulate training data with PolyMoSim"),
     "train": ("phyloai.train", "main",
-              "Train Fisher, six-state or full-pattern networks"),
+              "Train protein or nucleotide topology networks"),
     "recode-6state": ("phyloai.recode", "main",
                       "Collapse 20-state site pattern frequencies into a six-state recoding"),
     "test-datasets": ("phyloai.benchmark", "main",

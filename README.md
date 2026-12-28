@@ -109,7 +109,7 @@ phyloai check
 | `phyloai download-models` | Download and verify the networks and ModelDetector |
 | `phyloai check` | Check the installation: packages, programs and models |
 | `phyloai simulate` | Simulate training data with PolyMoSim using a built-in model or `--custom-model FILE` |
-| `phyloai train` | Train Fisher, six-state-LA or full-pattern networks |
+| `phyloai train` | Train protein or nucleotide topology networks |
 | `phyloai recode-6state` | Collapse 20-state frequencies into a six-state recoding |
 | `phyloai test-datasets` | Simulate test alignments and evaluate networks (and IQ-TREE) |
 
@@ -236,10 +236,10 @@ For nucleotide simulations, add `-sequence_type DNA` and select `JC`, `K2P`, `F8
 For example, `phyloai simulate -sequence_type DNA -substitution_model GTR --alignment-length 500 --replicates 10`
 produces 60 rows with 256 frequency columns in `ACGT` Cartesian-product order.
 
-Use `phyloai train` with matching protein frequency and topology-label arrays.
+Use `phyloai train` with matching frequency and topology-label arrays.
 For proteins, the simulator saves 160,000 frequency columns in `ACDEFGHIKLMNPQRSTVWY`
 Cartesian-product order; raw lengths are stored in a separate file.
-Fisher and six-state-LA require this separate file through `--length-data`.
+Fisher, six-state-LA and nucleotide models require this separate file through `--length-data`.
 Labels are 0 = AB|CD, 1 = AC|BD, and 2 = AD|BC. Multiple matching files may be
 supplied in the same order. Frequency arrays are memory-mapped and read in
 batches rather than loaded entirely into RAM.
@@ -256,12 +256,22 @@ phyloai train \
 ```
 
 This trains a Fisher model with separate pattern and length inputs.
+For the DNA simulation above, `--method nucleotide` selects the GTR architecture
+with 256 pattern frequencies and a separate raw alignment length:
+
+```bash
+phyloai train --method nucleotide --substitution-model GTR \
+  --training-data site_pattern_frequencies_GTR_L500_R10.npy \
+  --topology-data trainTopoClass_GTR_L500_R10.npy \
+  --length-data trainLength_GTR_L500_R10.npy --output-dir trained/GTR
+```
+
 Training uses Keras 2: built into TensorFlow 2.15, and the package `tf-keras` (installed with
 PhyloAI) for newer TensorFlow versions; `phyloai train` selects it automatically. The trainer
-supports three families: `--method raw` for fixed-length full-pattern
+supports three protein families: `--method raw` for fixed-length full-pattern
 DeepNNPhylogeny-like networks, `--method fisher` for Fisher, and
 `--method six-state --recoding dayhoff-6` (or `sr-6`, `kgb-6`) for six-state-LA.
-B1 and B3 architectures (for more details see [DeepNNPhylogeny](https://doi.org/10.1016/j.ympev.2024.108181)) are available The length-aware families require
+B1 and B3 architectures (for more details see [DeepNNPhylogeny](https://doi.org/10.1016/j.ympev.2024.108181)) are available for proteins. The length-aware families require
 length files; fixed-length raw models do not accept a length input.
 It saves the network, metadata, training history, and transformed `.features.npy`
 arrays for Fisher and six-state runs. These arrays can be reused with
