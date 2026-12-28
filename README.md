@@ -67,9 +67,7 @@ Each file is checked against its SHA-256 checksum. The models are stored outside
 - the folder in the `PHYLOAI_DATA` environment variable, if it is set
 
 The networks are in `models/` and ModelDetector in `ModelDetector.h5`. All conda environments share
-the data folder, so the models are downloaded only once. Use `--family fisher`, `--family 6-state-la` or
-`--family nucleotide` to select a single family. For the three nucleotide networks alone, run
-`phyloai download-models --family nucleotide --no-detector`. Use `phyloai run --models DIR --detector FILE`
+the data folder, so the models are downloaded only once. Use `phyloai run --models DIR --detector FILE`
 for models elsewhere.
 
 ### From the source code (development)

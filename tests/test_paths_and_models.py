@@ -75,7 +75,6 @@ def test_nucleotide_download(monkeypatch, tmp_path):
                         (models.NUCLEOTIDE_RELEASE, "", manifest.name, models.digest(manifest), len(names)))
     monkeypatch.setattr(models, "manifest_file", lambda name: tmp_path / name)
     monkeypatch.setattr(models, "RETRY_WAITS", ())
-    monkeypatch.setattr(models, "download_detector", lambda path: pytest.fail("unexpected ModelDetector download"))
 
     def request(method, path, **release):
         assert method == "DownloadModelInstanceVersion"
@@ -85,15 +84,14 @@ def test_nucleotide_download(monkeypatch, tmp_path):
         return io.BytesIO(path.encode())
 
     monkeypatch.setattr(models, "request", request)
-    args = ["--family", "nucleotide", "--no-detector", "--models", str(tmp_path)]
-    assert models.main(args) == 0
+    models.download(tmp_path, "nucleotide")
     for name in names:
         assert (tmp_path / name).read_bytes() == name.encode()
 
     monkeypatch.setattr(models, "request", lambda *a, **kw: pytest.fail("unexpected download"))
-    assert models.main(args) == 0
+    models.download(tmp_path, "nucleotide")
     target = tmp_path / names[1]
     target.write_bytes(b"custom weights")
     with pytest.raises(ValueError, match="refusing to overwrite"):
-        models.main(args)
+        models.download(tmp_path, "nucleotide")
     assert target.read_bytes() == b"custom weights"

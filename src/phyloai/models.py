@@ -165,7 +165,7 @@ def build_parser(prog=None):
                         help='Folder for the networks (default: %(default)s)')
     parser.add_argument('--detector', type=Path, default=paths.detector_path(),
                         help='File for ModelDetector (default: %(default)s)')
-    parser.add_argument('--family', choices=['all', *FAMILIES, 'none'], default='all',
+    parser.add_argument('--family', choices=['all', 'fisher', '6-state-la', 'none'], default='all',
                         help='Network families to download; none downloads only ModelDetector (default: all)')
     parser.add_argument('--no-detector', action='store_true', help='Do not download ModelDetector')
     return parser
