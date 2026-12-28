@@ -111,6 +111,7 @@ they are there. To use those models with `phyloai run`, move them into the data 
 mkdir -p ~/.local/share/phyloai
 mv PhyloAI-Fisher-Kaggle ~/.local/share/phyloai/models
 mv ModelDetector.h5 ~/.local/share/phyloai/
+phyloai download-models
 phyloai check
 ```
 
