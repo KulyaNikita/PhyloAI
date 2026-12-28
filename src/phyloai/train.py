@@ -81,7 +81,7 @@ def arguments(argv=None, prog=None):
         if args.length_transform != 'none' or args.length_data:
             parser.error('--method raw is fixed-length and does not accept length inputs')
     elif args.length_transform == 'none' or not args.length_data:
-        parser.error('Fisher Fisher, six-state-LA and nucleotide models require --length-data and a length transform')
+        parser.error('Fisher, six-state-LA and nucleotide models require --length-data and a length transform')
     aware = args.length_transform != 'none'
     modern = dna or args.method == 'fisher' or (args.method == 'six-state' and aware)
     if args.architecture is None:
