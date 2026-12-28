@@ -275,6 +275,7 @@ def write_weighted_quartets(output, taxa):
 
 
 def reconstruct(method, args, taxa, environment):
+    print(f'Reconstructing tree with {method}...', flush=True)
     from Bio import Phylo
     executable = {'astral': args.astral, 'qfm': args.qfm, 'astraq': args.astraq, 'astraqw': args.astraq}[method]
     command = ['java', '-jar', str(Path(executable).resolve())] if executable.endswith('.jar') else [executable]
@@ -298,6 +299,7 @@ def reconstruct(method, args, taxa, environment):
     for leaf in tree.get_terminals():
         leaf.name = inverse[leaf.name]
     Phylo.write(tree, str(args.output / f'{method}.tre'), 'newick')
+    print(f'{method}: tree saved ({elapsed:.1f}s)', flush=True)
     return elapsed
 
 
@@ -338,6 +340,7 @@ def run(args):
         executable = {'astral': args.astral, 'qfm': args.qfm, 'astraq': args.astraq, 'astraqw': args.astraq}[method]
         if not (Path(executable).is_file() if executable.endswith('.jar') else shutil.which(executable)):
             raise FileNotFoundError(f'{method} command/JAR not found: {executable}')
+    print('Reading alignments and detecting sequence type...', flush=True)
     paths = alignment_paths(args.alignment)
     taxa = {}
     types = set()
@@ -364,10 +367,14 @@ def run(args):
     if not dna and args.substitution_model is None and not args.detector.is_file():
         raise FileNotFoundError(f'ModelDetector not found: {args.detector}. Run `phyloai download-models`, '
                                 'use --detector, or choose a model with --substitution-model.')
+    if args.rp_model:
+        print(f'Loading PhyloAI-RP prefilter: {args.rp_model} (threshold: {args.rp_threshold})', flush=True)
     rp_network = load_network(args.rp_model) if args.rp_model else None
     args.output = args.output.resolve()
     args.output.mkdir(parents=True, exist_ok=False)
     (args.output / 'taxa.json').write_text(json.dumps(taxa, indent=2) + '\n')
+    if not dna and args.substitution_model is None:
+        print('Loading ModelDetector...', flush=True)
     detector = load_detector(args.detector, tf) if not dna and args.substitution_model is None else None
     summaries = []
     retained_taxa = set()
@@ -376,12 +383,16 @@ def run(args):
         for index, path in enumerate(paths):
             record_start = time.perf_counter()
             names, sequences = read_alignment(path, args.format)
+            total_possible = math.comb(len(names), 4)
+            print(f'Alignment {index + 1}/{len(paths)}: {path.name}; '
+                  f'{len(names):,} sequences, {total_possible:,} quartets', flush=True)
             if detector is None:
                 substitution = 'GTR' if dna and not custom_dna else args.substitution_model
                 scores = None
                 detector_seconds = 0.0
                 selection_source = 'fixed' if dna and not custom_dna else 'user'
             else:
+                print('Selecting substitution model with ModelDetector...', flush=True)
                 selected_start = time.perf_counter()
                 scores = np.asarray(detector(detector_features(sequences, args.seed + index), training=False))[0]
                 if scores.shape != (13,) or not np.isfinite(scores).all():
@@ -397,6 +408,7 @@ def run(args):
             else:
                 folder, spec = model_files(args.models, substitution, args.family)
             print(f'{path.name}: {selection_source}={substitution or spec.name}; network={spec.name}', flush=True)
+            print('Loading topology network...', flush=True)
             network_start = time.perf_counter()
             network = load_network(folder / spec.model)
             load_seconds = time.perf_counter() - network_start
@@ -416,14 +428,17 @@ def run(args):
             normalized = gene / 'alignment.fasta'
             normalized.write_text(''.join(f'>{taxa[name]}\n{sequence}\n' for name, sequence in zip(names, sequences)))
             options = dict(skip_proportion=1 - args.quartet_proportion, seed=args.seed) if sampling else {}
-            total = math.comb(len(names), 4)
+            total = total_possible
             if sampling:
                 # Match QPC's rounding for full sampling batches and the final batch.
                 draw = math.floor(args.batch_size / (1.0 - options["skip_proportion"]) + 0.5)
                 batches, remainder = divmod(total, draw)
                 total = batches * args.batch_size + math.floor(remainder * args.batch_size / draw + 0.5)
+                print(f'Sampling {total:,} of {total_possible:,} quartets '
+                      f'(requested fraction: {args.quartet_proportion:g})', flush=True)
             genes = len(paths) if args.alignment.is_dir() else None
             next_progress = 0.0
+            print('Initializing quartet pattern counter...', flush=True)
             counter_start = time.perf_counter()
             counter = qpc.QuartetPatternCounter(str(normalized), 'D' if dna else 'P', args.threads, 0, **options)
             counter_seconds = time.perf_counter() - counter_start
@@ -433,6 +448,7 @@ def run(args):
             sampled_ids = np.empty((args.batch_size, 4), np.uint16) if sampling else None
             counted = written = skipped = rp_discarded = low_softmax = 0
             preprocessing_seconds = prediction_seconds = rp_prediction_seconds = 0.0
+            print('Counting patterns, predicting topologies, and writing quartets...', flush=True)
             with gzip.open(gene / 'predictions.tsv.gz', 'wt') as handle:
                 writer = csv.writer(handle, delimiter='\t')
                 writer.writerow(['taxon1', 'taxon2', 'taxon3', 'taxon4', 'effective_length', 'topology', 'p0', 'p1', 'p2'])
@@ -517,7 +533,7 @@ def run(args):
                                   selector=spec.selector, recoding=spec.recoding, length_transform=spec.length_transform,
                                   model_selection=selection_source,
                                   detector_probabilities=dict(zip(DETECTOR_LABELS, map(float, scores))) if scores is not None else None,
-                                  total_possible_quartets=math.comb(len(names), 4), sampled_quartets=counted,
+                                  total_possible_quartets=total_possible, sampled_quartets=counted,
                                   quartets=written, skipped_quartets=skipped + rp_discarded + low_softmax,
                                   unusable_site_quartets=skipped, rp_discarded_quartets=rp_discarded,
                                   low_softmax_quartets=low_softmax, detector_seconds=detector_seconds,
@@ -529,6 +545,8 @@ def run(args):
             del network, counter
     environment = os.environ.copy()
     environment['JAVA_TOOL_OPTIONS'] = (environment.get('JAVA_TOOL_OPTIONS', '') + f' -XX:ActiveProcessorCount={args.threads}').strip()
+    if 'astraqw' in methods:
+        print('Preparing confidence-weighted quartets...', flush=True)
     weighting_start = time.perf_counter()
     weighting = write_weighted_quartets(args.output, taxa) if 'astraqw' in methods else None
     weighting_seconds = time.perf_counter() - weighting_start if weighting is not None else 0.0
