@@ -52,19 +52,25 @@ conda create -n phyloai -c conda-forge -c bioconda phyloai python=3.11
 
 ### Models
 
-The pretrained networks are not part of the package. `phyloai download-models` downloads the 15 Fisher
-and three six-state-LA
-[PhyloAI protein models from Kaggle](https://www.kaggle.com/models/nikitakulya/phyloai-protein)
-(about 525 MB) and ModelDetector from Figshare, and checks every file against its SHA-256 checksum.
-They go into the PhyloAI data folder:
+By default, `phyloai download-models` downloads and verifies:
+
+- 15 Fisher and three six-state-LA [protein networks](https://www.kaggle.com/models/nikitakulya/phyloai-protein)
+  from Kaggle (about 525 MB).
+- Three [nucleotide networks](https://www.kaggle.com/models/nikitakulya/phyloai-nucleotide-models)
+  from Kaggle (version 1, about 14 MB, CC BY-NC-SA 4.0): PhyloAI-GTR, PhyloAI-RP-GTR and PhyloAI-RP-CW-GTR.
+- ModelDetector from Figshare.
+
+Each file is checked against its SHA-256 checksum. The models are stored outside the package in the PhyloAI data folder:
 
 - `~/.local/share/phyloai` on Linux (or `$XDG_DATA_HOME/phyloai`)
 - `~/Library/Application Support/phyloai` on macOS
 - the folder in the `PHYLOAI_DATA` environment variable, if it is set
 
 The networks are in `models/` and ModelDetector in `ModelDetector.h5`. All conda environments share
-the data folder, so the models are downloaded only once. Use `--family fisher` or `--family 6-state-la`
-to download only one family, and `phyloai run --models DIR --detector FILE` for models elsewhere.
+the data folder, so the models are downloaded only once. Use `--family fisher`, `--family 6-state-la` or
+`--family nucleotide` to select a single family. For the three nucleotide networks alone, run
+`phyloai download-models --family nucleotide --no-detector`. Use `phyloai run --models DIR --detector FILE`
+for models elsewhere.
 
 ### From the source code (development)
 
