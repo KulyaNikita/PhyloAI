@@ -5,7 +5,7 @@ The data folder is, in this order:
   2. $XDG_DATA_HOME/phyloai, or ~/.local/share/phyloai (Linux)
      ~/Library/Application Support/phyloai (macOS)
 
-It contains the protein networks in `models/` and ModelDetector in `ModelDetector.h5`.
+It contains the protein and nucleotide networks in `models/` and ModelDetector in `ModelDetector.h5`.
 Command-line options (--models, --detector, --output) take precedence over the data folder.
 """
 from __future__ import annotations

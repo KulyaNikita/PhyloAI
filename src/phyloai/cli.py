@@ -13,7 +13,7 @@ from phyloai import __version__
 # name: (module, function, one-line help)
 COMMANDS = {
     "run": ("phyloai.run", "main",
-            "Reconstruct a species tree from protein alignments"),
+            "Reconstruct a species tree from protein or nucleotide alignments"),
     "download-models": ("phyloai.models", "main",
                         "Download and verify the pretrained networks and ModelDetector"),
     "check": ("phyloai.check", "main",
@@ -21,7 +21,9 @@ COMMANDS = {
     "simulate": ("phyloai.simulate", "main",
                  "Simulate training data with PolyMoSim"),
     "train": ("phyloai.train", "main",
-              "Train Fisher, six-state or full-pattern networks"),
+              "Train protein or nucleotide topology networks"),
+    "train-rp": ("phyloai.train_rp", "main",
+                 "Train a nucleotide quartet reconstructibility predictor"),
     "recode-6state": ("phyloai.recode", "main",
                       "Collapse 20-state site pattern frequencies into a six-state recoding"),
     "test-datasets": ("phyloai.benchmark", "main",
@@ -33,7 +35,7 @@ COMMANDS = {
 def usage() -> str:
     width = max(map(len, COMMANDS))
     lines = ["usage: phyloai <command> [options]", "",
-             "PhyloAI reconstructs phylogenetic trees from protein alignments with neural networks.", "",
+             "PhyloAI reconstructs phylogenetic trees from protein or nucleotide alignments with neural networks.", "",
              "commands:"]
     lines += [f"  {name:<{width}}  {text}" for name, (_, _, text) in COMMANDS.items()]
     lines += ["", "Run `phyloai <command> --help` for the options of a command.",

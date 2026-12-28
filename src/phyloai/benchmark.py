@@ -1,4 +1,4 @@
-"""Simulate and evaluate amino-acid quartet neural networks (`phyloai test-datasets`).
+"""Simulate and evaluate protein or nucleotide quartet neural networks (`phyloai test-datasets`).
 
 The runner supports raw 20-state DeepNNPhylogeny networks, PCA/GRP/SRP,
 Fisher-selected Fisher-selected networks, length-aware PCA networks, and
@@ -36,7 +36,9 @@ from typing import Any, Iterable
 
 import numpy as np
 
-from phyloai.simulation_functions import make_tree_file_model
+from phyloai import __version__
+from phyloai.simulate import DNA_MODELS, substitution_parameters
+from phyloai.simulation_functions import make_model_file, make_tree_file_model
 from phyloai.recode import SCHEMES, recode_batch
 
 
@@ -45,8 +47,9 @@ AA_MODELS = (
     "Q.insect", "Q.mammal", "Q.pfam", "Q.plant", "Q.bird", "Q.yeast",
     "VT", "Blosum62", "PMB", "DCMut", "JTTDCMut",
 )
-RUNNER_VERSION = "20261022-protein-release"
+RUNNER_VERSION = __version__
 IQTREE_MODELS = {
+    **{model: model for model in DNA_MODELS},
     "JTT": "JTT", "LG": "LG", "WAG_OLD": "WAG", "WAG": "WAG",
     "WAG_STAR": "WAG", "DAY": "DAYHOFF",
     "Q.insect": "Q.INSECT", "Q.mammal": "Q.MAMMAL", "Q.pfam": "Q.PFAM",
@@ -101,7 +104,7 @@ def parse_args(argv: list[str] | None = None, prog: str | None = None) -> argpar
     p.add_argument("--version", action="version", version=RUNNER_VERSION)
     p.add_argument("--models", "-ml_path", type=Path, required=True,
                    help="substitution-model directory containing networks and companion files, or collection root")
-    p.add_argument("--substitution-model", "-subs_model", choices=AA_MODELS, default="WAG")
+    p.add_argument("--substitution-model", "-subs_model", choices=(*AA_MODELS, *DNA_MODELS), default="WAG")
     p.add_argument("--latest-fisher-only", action="store_true",
                    help="evaluate only the current Fisher 10k/b1/log10 length-aware model; skip IQ-TREE and default to no bootstrap")
     p.add_argument("--model-name", action="append", default=[],
@@ -115,7 +118,7 @@ def parse_args(argv: list[str] | None = None, prog: str | None = None) -> argpar
     p.add_argument("--processes", type=int, default=1,
                    help="threads for Quartet-Pattern-Counter")
     p.add_argument("--seed", type=int, default=13)
-    p.add_argument("--output-root", type=Path, default=Path("aa_analysis_results"))
+    p.add_argument("--output-root", type=Path, default=None)
     p.add_argument("--run-name", help="stable output directory name; timestamp is used otherwise")
     p.add_argument("--force-rerun", action="store_true",
                    help="ignore matching completed runs and perform a new evaluation")
@@ -132,13 +135,18 @@ def parse_args(argv: list[str] | None = None, prog: str | None = None) -> argpar
     p.add_argument("--alignments", type=Path,
                    help="instead of simulation, use FASTA files below this directory; names must contain top0/top1/top2")
     p.add_argument("--save-features", action="store_true",
-                   help="save raw 160000-feature arrays (large; off by default)")
+                   help="save raw site-pattern arrays (large; off by default)")
     p.add_argument("--predict-batch-size", type=int, default=32)
     p.add_argument("--counter-verbose", type=int, default=0)
     p.add_argument("--write-manifest-template", action="store_true")
     p.add_argument("--inventory-only", action="store_true",
                    help="discover models and write metadata without simulating")
     a = p.parse_args(argv)
+    a.dna = a.substitution_model in DNA_MODELS
+    if a.dna and a.latest_fisher_only:
+        p.error("--latest-fisher-only requires a protein substitution model")
+    if a.output_root is None:
+        a.output_root = Path("dna_analysis_results" if a.dna else "aa_analysis_results")
     if a.iqtree_only and (a.skip_iqtree or a.latest_fisher_only or a.model_name):
         p.error("--iqtree-only cannot be combined with --skip-iqtree, --latest-fisher-only or --model-name")
     if a.latest_fisher_only:
@@ -481,9 +489,9 @@ def import_counter(counter_dir: Path | None) -> Any:
     return counter
 
 
-def count_alignment(path: Path, counter_module: Any, threads: int, verbose: int = 0) -> tuple[np.ndarray, np.ndarray]:
-    counter = counter_module.QuartetPatternCounter(str(path), "P", threads, verbose)
-    frequencies = np.empty((1, FEATURES_20), dtype=np.float32)
+def count_alignment(path: Path, counter_module: Any, threads: int, verbose: int = 0, dna: bool = False) -> tuple[np.ndarray, np.ndarray]:
+    counter = counter_module.QuartetPatternCounter(str(path), "D" if dna else "P", threads, verbose)
+    frequencies = np.empty((1, 256 if dna else FEATURES_20), dtype=np.float32)
     lengths = np.empty(1, dtype=np.uint32)
     n = counter.next_quartet_pattern_frequencies_with_lengths(frequencies, lengths)
     if n != 1:
@@ -495,22 +503,22 @@ def count_alignment(path: Path, counter_module: Any, threads: int, verbose: int 
 
 
 def bootstrap_frequencies(path: Path, count: int, rng: np.random.Generator,
-                          counter_module: Any, threads: int, work: Path) -> tuple[np.ndarray, np.ndarray]:
+                          counter_module: Any, threads: int, work: Path, dna: bool = False) -> tuple[np.ndarray, np.ndarray]:
     if count == 0:
-        return np.empty((0, FEATURES_20), np.float32), np.empty(0, np.uint32)
+        return np.empty((0, 256 if dna else FEATURES_20), np.float32), np.empty(0, np.uint32)
     names, seqs = read_fasta(path)
     widths = {len(s) for s in seqs}
     if len(seqs) != 4 or len(widths) != 1:
         raise ValueError(f"Bootstrap requires a four-sequence rectangular FASTA: {path}")
     site_count = widths.pop()
-    output = np.empty((count, FEATURES_20), np.float32)
+    output = np.empty((count, 256 if dna else FEATURES_20), np.float32)
     lengths = np.empty(count, np.uint32)
     boot_path = work / "bootstrap.fasta"
     for index in range(count):
         sites = rng.integers(0, site_count, site_count)
         write_fasta(boot_path, names, ["".join(seq[j] for j in sites) for seq in seqs])
         counted, lengths[index:index + 1] = count_alignment(
-            boot_path, counter_module, threads
+            boot_path, counter_module, threads, dna=dna
         )
         output[index] = counted
     return output, lengths
@@ -562,14 +570,18 @@ def simulate_alignment(args: argparse.Namespace, topology: int, replicate: int,
     shape, pinv = rng.uniform(.01, 4.), rng.uniform(0., .5)
     prefix = f"top{topology}_rep{replicate:06d}"
     model_file, tree_file, fasta = work / f"{prefix}.model", work / f"{prefix}.tree", work / f"{prefix}.fasta"
-    model_file.write_text(
-        "begin aa-model\n"
-        f"name: {args.substitution_model}_model\n"
-        f"modeltype: {POLYMOSIM_MODELS[args.substitution_model]}\n"
-        f"shape: {shape}\n"
-        f"pinv: {pinv}\n"
-        "end model\n"
-    )
+    if args.dna:
+        make_model_file(str(model_file), args.substitution_model, shape, pinv,
+                        *substitution_parameters(rng), f"{args.substitution_model}_model")
+    else:
+        model_file.write_text(
+            "begin aa-model\n"
+            f"name: {args.substitution_model}_model\n"
+            f"modeltype: {POLYMOSIM_MODELS[args.substitution_model]}\n"
+            f"shape: {shape}\n"
+            f"pinv: {pinv}\n"
+            "end model\n"
+        )
     make_tree_file_model(str(tree_file), topology, *branches, args.alignment_length,
                          f"{args.substitution_model}_model")
     with fasta.open("w") as output:
@@ -626,7 +638,7 @@ def newick_topology(newick: str, taxa: list[str] | None = None) -> int:
 
 def run_iqtree(args: argparse.Namespace, alignment: Path, prefix: Path) -> tuple[int, list[int]]:
     taxa, _ = read_fasta(alignment)
-    command = [args.iqtree, "-s", str(alignment), "-st", "AA", "-T", "1", "-m",
+    command = [args.iqtree, "-s", str(alignment), "-st", "DNA" if args.dna else "AA", "-T", "1", "-m",
                f"{IQTREE_MODELS[args.substitution_model]}+I+G", "-pre", str(prefix), "-redo"]
     if args.bootstrap_replicates:
         # The original analysis used the standard nonparametric bootstrap.
@@ -662,10 +674,12 @@ class SavedModelNetwork:
         self._saved = tf.saved_model.load(str(path))  # Keep a reference: the signature needs it.
         self._signature = self._saved.signatures["serving_default"]
         specs = self._signature.structured_input_signature[1]
-        patterns = sorted(name for name in specs if name != LENGTH_INPUT)
+        # PhyloAI-GTR was exported with positional inputs (256 frequencies, raw length).
+        length = 'args_0_1' if set(specs) == {'args_0', 'args_0_1'} else LENGTH_INPUT
+        patterns = sorted(name for name in specs if name != length)
         if len(patterns) != 1:
             raise ValueError(f"{path}: unexpected network inputs {sorted(specs)}")
-        self._names = patterns + ([LENGTH_INPUT] if LENGTH_INPUT in specs else [])
+        self._names = patterns + ([length] if length in specs else [])
         self.inputs = [specs[name] for name in self._names]  # TensorSpecs, see validate_network_inputs.
 
     def __call__(self, features: Any, training: bool = False) -> Any:
@@ -679,7 +693,7 @@ class SavedModelNetwork:
             raise ValueError(f"Network returned multiple outputs: {tuple(outputs)}")
         return next(iter(outputs.values()))
 
-    def predict(self, features: Any, batch_size: int = 32, verbose: int = 0) -> np.ndarray:
+    def predict(self, features: Any, batch_size: int = 32, verbose: int = 0, dna: bool = False) -> np.ndarray:
         values = list(features) if isinstance(features, (list, tuple)) else [features]
         rows = len(values[0])
         batches = [np.asarray(self([value[start:start + batch_size] for value in values]))
@@ -718,7 +732,7 @@ def prepare_features(spec: ModelSpec, raw: np.ndarray, lengths: np.ndarray,
         x = np.asarray(raw[:, indices], dtype=np.float32)
         if spec.length_input == "none":
             return x, tuple(x.shape[1:])
-    if spec.length_input != "none" and (spec.kind in {"length_aware", "topology_aware", "6state"}):
+    if spec.length_input != "none" and (spec.kind in {"length_aware", "topology_aware", "6state", "nucleotide"}):
         if x.ndim != 2 or x.shape[1] < 1:
             raise ValueError(
                 f"Length-aware model {spec.name} requires a non-empty 2D "
@@ -750,7 +764,7 @@ def validate_network_inputs(network: Any, features: Any, spec: ModelSpec) -> Non
         raise ValueError(f"Model {spec.name}: expects {expected_shapes}, prepared {supplied_shapes}; kind={spec.kind}, selector={spec.selector}, reducer={spec.reducer}, length_input={spec.length_input}, length_transform={spec.length_transform}. Check the uploaded runner version and any stale model_manifest.json.")
 
 
-def predict(network: Any, features: Any, batch_size: int) -> np.ndarray:
+def predict(network: Any, features: Any, batch_size: int, columns: int = 3) -> np.ndarray:
     try:
         output = network.predict(features, batch_size=batch_size, verbose=0)
     except AttributeError:
@@ -760,8 +774,8 @@ def predict(network: Any, features: Any, batch_size: int) -> np.ndarray:
             raise ValueError(f"Network returned multiple outputs: {tuple(output)}")
         output = next(iter(output.values()))
     output = np.asarray(output)
-    if output.ndim != 2 or output.shape[1] != 3:
-        raise ValueError(f"Expected network output (samples, 3); got {output.shape}")
+    if output.ndim != 2 or output.shape[1] != columns:
+        raise ValueError(f"Expected network output (samples, {columns}); got {output.shape}")
     return output
 
 
@@ -908,14 +922,27 @@ def find_completed_run(args: argparse.Namespace, specs: list[ModelSpec]) -> Path
 
 def run(args: argparse.Namespace) -> Path:
     # Accept either a single substitution-model directory or the collection root.
-    if not any((p / "saved_model.pb").exists() or (p / "config.json").exists()
+    if not args.dna and not any((p / "saved_model.pb").exists() or (p / "config.json").exists()
                for p in args.models.iterdir() if p.is_dir()) and not (args.models / "model_manifest.json").exists():
         model_token = "dayhoff" if args.substitution_model == "DAY" else _norm(args.substitution_model)
         matches = [p for p in args.models.iterdir() if p.is_dir() and _norm(p.name) == model_token]
         if len(matches) != 1:
             raise ValueError(f"Cannot resolve {args.substitution_model} model directory inside {args.models}: {matches}")
         args.models = matches[0]
-    specs = [] if args.iqtree_only else discover_specs(args.models, args.latest_fisher_only, args.model_name)
+    if args.iqtree_only:
+        specs = []
+    elif args.dna:
+        direct = args.models.is_file() or (args.models / "saved_model.pb").is_file()
+        models = [args.models] if direct else [args.models / name for name in args.model_name or ["PhyloAI-GTR"]]
+        if direct and args.model_name and args.model_name != [args.models.name]:
+            raise ValueError("--model-name does not match the supplied network")
+        specs = []
+        for model in models:
+            if not (model.is_file() or (model / "saved_model.pb").is_file()):
+                raise FileNotFoundError(f"Nucleotide network not found: {model}")
+            specs.append(ModelSpec(model.name, str(model.resolve()), kind="nucleotide", length_input="separate"))
+    else:
+        specs = discover_specs(args.models, args.latest_fisher_only, args.model_name)
     completed = find_completed_run(args, specs)
     if completed is not None:
         print(f"SKIPPED: matching completed run already exists: {completed}")
@@ -933,15 +960,20 @@ def run(args: argparse.Namespace) -> Path:
     config.update({"run_name": run_name, "started_utc": started.isoformat(), "schema_version": 2,
                    "runner_version": RUNNER_VERSION,
                    "topology_labels": dict(enumerate(TOPOLOGY_NAMES)), "counter_version": installed_qpc_version(),
-                   "qpc_amino_acid_order": QPC_AA_ORDER,
-                   "model_feature_amino_acid_order": POLYMOSIM_AA_ORDER,
                    "feature_order_conversion": FEATURE_ORDER_CONVERSION})
+    if args.dna:
+        config.update(qpc_nucleotide_order="ACGT", model_feature_nucleotide_order="ACGT")
+    else:
+        config.update(qpc_amino_acid_order=QPC_AA_ORDER, model_feature_amino_acid_order=POLYMOSIM_AA_ORDER)
     (output / "config.json").write_text(json.dumps(config, indent=2, sort_keys=True) + "\n")
     if args.inventory_only:
         output.rename(final_output)
         return final_output
 
     counter_module = import_counter(args.counter_dir)
+    if args.dna and getattr(counter_module, "DNA_PATTERN_ORDER", "ACGT") != "ACGT":
+        raise ValueError("QPC must use ACGT pattern order for DNA")
+    width = 256 if args.dna else FEATURES_20
     with tempfile.TemporaryDirectory(prefix="aa_quartets_") as tmp:
         work = Path(tmp)
         inputs = alignment_inputs(args, work)
@@ -955,15 +987,15 @@ def run(args: argparse.Namespace) -> Path:
         boot_raw_path = feature_dir / ("bootstrap_site_pattern_frequencies.npy" if args.save_features else ".bootstrap_site_pattern_frequencies.tmp.npy")
         raw = np.lib.format.open_memmap(
             raw_path, mode="w+", dtype=np.float32,
-            shape=(len(inputs), FEATURES_20),
+            shape=(len(inputs), width),
         )
         bootstrap_count = len(inputs) * args.bootstrap_replicates
         boot_raw_array = (
             np.lib.format.open_memmap(
                 boot_raw_path, mode="w+", dtype=np.float32,
-                shape=(bootstrap_count, FEATURES_20),
+                shape=(bootstrap_count, width),
             )
-            if bootstrap_count else np.empty((0, FEATURES_20), np.float32)
+            if bootstrap_count else np.empty((0, width), np.float32)
         )
         lengths = np.empty(len(inputs), np.uint32)
         boot_length_array = np.empty(bootstrap_count, np.uint32)
@@ -971,10 +1003,10 @@ def run(args: argparse.Namespace) -> Path:
         rng = np.random.default_rng(args.seed)
         for row, (path, topology, replicate, parameters) in enumerate(inputs):
             counted, lengths[row:row+1] = count_alignment(
-                path, counter_module, args.processes, args.counter_verbose
+                path, counter_module, args.processes, args.counter_verbose, args.dna
             )
             raw[row] = counted
-            braw, blength = bootstrap_frequencies(path, args.bootstrap_replicates, rng, counter_module, args.processes, work)
+            braw, blength = bootstrap_frequencies(path, args.bootstrap_replicates, rng, counter_module, args.processes, work, args.dna)
             boot_start = row * args.bootstrap_replicates
             boot_stop = boot_start + len(blength)
             boot_raw_array[boot_start:boot_stop] = braw

@@ -70,9 +70,9 @@ def test_read_alignment(tmp_path):
 
 def test_alignment_paths(tmp_path):
     (tmp_path / "gene1.fasta").write_text("")
-    (tmp_path / "gene2.fas").write_text("")
+    (tmp_path / "gene2.fna").write_text("")
     (tmp_path / "notes.txt").write_text("")
-    assert [p.name for p in run.alignment_paths(tmp_path)] == ["gene1.fasta", "gene2.fas"]
+    assert [p.name for p in run.alignment_paths(tmp_path)] == ["gene1.fasta", "gene2.fna"]
 
 
 def test_recode_batch_sums_to_one():
@@ -81,3 +81,23 @@ def test_recode_batch_sums_to_one():
         recoded = recode.recode_batch(frequencies.copy(), recode.group_indices(scheme))
         assert recoded.shape == (2, 1296)
         assert np.allclose(recoded.sum(axis=1), 1)
+
+
+def test_run_defaults():
+    args = run.arguments(["--alignment", "example.fna", "--output", "results"])
+    assert args.batch_size == 1000 and args.quartet_proportion == 1
+    assert args.rp_model is None and args.rp_threshold == 0.5 and args.softmax_filter is None
+
+
+@pytest.mark.parametrize("option,value", [("--quartet-proportion", "0"), ("--quartet-proportion", "1.1"),
+                                          ("--rp-threshold", "0.5"), ("--softmax-filter", "-1")])
+def test_invalid_filters(option, value):
+    with pytest.raises(SystemExit):
+        run.arguments(["--alignment", "example.fna", "--output", "results", option, value])
+
+
+def test_detect_sequence_type():
+    assert run.detect_sequence_type(["ACGT-N", "U?RYSWKMBDHVX"], "gene") == "DNA"
+    assert run.detect_sequence_type(["ACGT", "EFILPQ"], "gene") == "AA"
+    with pytest.raises(ValueError, match="no sequence symbols"):
+        run.detect_sequence_type(["---?."], "gene")

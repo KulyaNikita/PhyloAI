@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "phyloai"
 dynamic = ["version"]
-description = "Neural-network quartet inference and species-tree reconstruction for protein alignments"
+description = "Neural-network quartet inference and species-tree reconstruction for nucleotide and protein alignments"
 readme = "README.md"
 license = { file = "LICENSE.md" }
 authors = [

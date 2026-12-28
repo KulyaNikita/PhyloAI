@@ -1,9 +1,9 @@
 """Training code for `phyloai train` (arguments and entry point: phyloai.train).
 
-Train fixed-length full-pattern, Fisher, or six-state-LA networks.
+Train fixed-length full-pattern, Fisher, six-state-LA, or nucleotide networks.
 
-Frequency .npy shards contain 160,000 alphabetical-order site-pattern columns.
-Fisher and six-state-LA require matching --length-data .npy files containing raw
+Raw frequency shards contain 160,000 protein or 256 nucleotide site-pattern columns.
+Fisher, six-state-LA and nucleotide models require matching --length-data .npy files containing raw
 alignment lengths. No PCA, random projection, or shallow architecture is used.
 Feature selection and normalization use training rows only.
 Raw Fisher/six-state runs save transformed .features.npy arrays. Reuse them
@@ -346,7 +346,32 @@ def build_other_model(features, pattern_norm, length_norm):
     return model
 
 
+def build_nucleotide_model(features, pattern_norm, length_norm):
+    config = args.nucleotide_config
+    patterns = tf.keras.Input((features,), name='site_patt_input')
+    length = tf.keras.Input((1,), name='alignment_length')
+
+    def branch(x, settings):
+        for layer in settings['layer_params']:
+            x = tf.keras.layers.Dense(layer['n_units'], activation=layer['activation'])(x)
+            if 'dropout' in layer:
+                x = tf.keras.layers.Dropout(layer['dropout'])(x)
+        return x
+
+    site = branch(pattern_norm(patterns), config['site_patt_branch'])
+    length_features = branch(length_norm(length), config['length_branch'])
+    merged = tf.keras.layers.Concatenate()([site, length_features])
+    merged = branch(merged, config['main_network'])
+    output = tf.keras.layers.Dense(3, activation='softmax')(merged)
+    model = tf.keras.Model([patterns, length], output, name='PhyloAI_GTR')
+    optimizer = tf.keras.optimizers.get(config['optimizer'])
+    optimizer.learning_rate.assign(args.learning_rate)
+    model.compile(optimizer=optimizer, loss='categorical_crossentropy', metrics=['accuracy'])
+    return model
+
+
 def main():
+    dna = args.method == 'nucleotide'
     tf.keras.utils.set_random_seed(args.seed)
     tf.config.threading.set_intra_op_parallelism_threads(args.threads)
     tf.config.threading.set_inter_op_parallelism_threads(min(2, args.threads))
@@ -370,7 +395,7 @@ def main():
             raise ValueError('--selected-patterns disagrees with the supplied selector')
         args.selected_patterns = len(indices)
     input_width = (args.selected_patterns if args.input_format == 'selected' else
-                   1296 if args.input_format == 'recoded' else PATTERN_COLUMNS)
+                   1296 if args.input_format == 'recoded' else 256 if dna else PATTERN_COLUMNS)
     data = ShardedDataset(args.training_data, input_width)
     has_length = args.method != 'raw'
     if has_length:
@@ -424,6 +449,8 @@ def main():
         family += '-LA'
     default_prefix = (f'PhyloAI-{family}' if args.method == 'six-state' else
                       f'PhyloAI-{family}-{args.substitution_model}')
+    if dna:
+        default_prefix = f'PhyloAI-{args.substitution_model}'
     prefix = args.output_dir / (args.model_prefix or default_prefix)
     prefix.parent.mkdir(parents=True, exist_ok=True)
     transforms = ("raw", "log10") if args.length_transform == "both" else (args.length_transform,)
@@ -472,7 +499,8 @@ def main():
         tf.keras.backend.clear_session()
         tf.keras.utils.set_random_seed(args.seed)
         pattern_norm, length_norm = normalization_layers(data, train_indices, transform)
-        builder = build_model if args.method == 'fisher' else build_other_model
+        builder = (build_nucleotide_model if dna else
+                   build_model if args.method == 'fisher' else build_other_model)
         model = builder(data.feature_width, pattern_norm, length_norm)
         model.summary()
         training = PatternSequence(data, labels, train_indices, transform,
@@ -506,7 +534,7 @@ def main():
             "method": args.method, "architecture": args.architecture,
             "length_aware": transform != 'none', "length_transform": transform,
             "length_input": 'separate' if transform != 'none' else None,
-            "pattern_columns": PATTERN_COLUMNS, "training_order": AA_ORDER,
+            "pattern_columns": 256 if dna else PATTERN_COLUMNS, "training_order": "ACGT" if dna else AA_ORDER,
             "input_format": args.input_format, "features": data.feature_width,
             "recoding": args.recoding, "recoded_pattern_count": 1296 if args.recoding else None,
             "selector": os.path.relpath(selector_path.resolve(), model_path.parent.resolve()) if selector_path else None,
@@ -527,6 +555,11 @@ def main():
             "topology_data": [str(p) for p in args.topology_data],
             "length_data": [str(p) for p in args.length_data] if args.length_data else None,
         }
+        if dna:
+            metadata.update(sequence_type='DNA', nucleotide_config=args.nucleotide_config,
+                            optimizer=args.nucleotide_config['optimizer'])
+            for unused in ('dropout', 'l2', 'activation'):
+                metadata.pop(unused)
         Path(f"{model_path}.training.json").write_text(json.dumps(metadata, indent=2) + "\n")
         Path(f"{model_path}.history.json").write_text(json.dumps(history.history, indent=2) + "\n")
         print(f"Saved {model_path}; validation accuracy={accuracy:.6f}", flush=True)

@@ -57,6 +57,14 @@ jobs:
           phyloai run --alignment proteins.fasta --output "$RUNNER_TEMP/results"
           cat "$RUNNER_TEMP/results/astraq.tre"
 
+      - name: Run nucleotide predictions with and without RP filtering
+        run: |
+          phyloai run --alignment nucleotide.fasta --output "$RUNNER_TEMP/results_dna"
+          test -s "$RUNNER_TEMP/results_dna/astraq.tre"
+          phyloai run --alignment nucleotide.fasta --rp-model "$PHYLOAI_DATA/models/PhyloAI-RP-CW-GTR.keras" \
+            --output "$RUNNER_TEMP/results_dna_rp"
+          test -s "$RUNNER_TEMP/results_dna_rp/astraq.tre"
+
       - name: Run per gene with all methods
         run: |
           phyloai run --alignment genes/ --method all --output "$RUNNER_TEMP/results_per_gene"

@@ -1,6 +1,6 @@
 """Download and verify the pretrained networks and ModelDetector (`phyloai download-models`).
 
-The protein networks come from the pinned Kaggle release (no Kaggle credentials needed) and
+Protein and nucleotide networks come from pinned Kaggle releases (no Kaggle credentials needed) and
 ModelDetector from Figshare. Every file is checked against a SHA-256 checksum; existing files
 that differ are never overwritten. By default everything goes into the PhyloAI data folder
 (the PHYLOAI_DATA environment variable, otherwise ~/.local/share/phyloai on Linux and
@@ -22,11 +22,23 @@ from zipfile import ZipFile
 from phyloai import __version__, paths
 
 API = 'https://api.kaggle.com/v1/models.ModelApiService/'
-RELEASE = dict(ownerSlug='nikitakulya', modelSlug='phyloai-protein',
-               framework='tensorFlow2', instanceSlug='topology-aware-length-aware', versionNumber=3)
-PREFIX = 'PhyloAI-Fisher-Kaggle/PhyloAI-Fisher-Kaggle'
+PROTEIN_RELEASE = dict(ownerSlug='nikitakulya', modelSlug='phyloai-protein',
+                       framework='tensorFlow2', instanceSlug='topology-aware-length-aware', versionNumber=3)
+NUCLEOTIDE_RELEASE = dict(ownerSlug='nikitakulya', modelSlug='phyloai-nucleotide-models',
+                          framework='tensorFlow2', instanceSlug='gtr-length-aware-with-reconstructibility-predictors',
+                          versionNumber=1)
 MANIFEST_SHA256 = '6166b5297a46e37e002c8bdbeb6c309368901212ce64bbc782a99021f9dd4569'
-FAMILIES = ('fisher', '6-state-la')
+NUCLEOTIDE_FILES = ('PhyloAI-GTR/saved_model.pb', 'PhyloAI-RP-GTR.keras', 'PhyloAI-RP-CW-GTR.keras')
+# Kaggle release, path prefix, bundled manifest, manifest digest, expected file count.
+FAMILIES = {
+    'fisher': (PROTEIN_RELEASE, 'PhyloAI-Fisher-Kaggle/PhyloAI-Fisher-Kaggle/',
+               'protein_models.SHA256SUMS', MANIFEST_SHA256, 105),
+    '6-state-la': (PROTEIN_RELEASE, 'PhyloAI-6-state-LA-Kaggle/PhyloAI-6-state-LA-Kaggle/',
+                   'six_state_la_models.SHA256SUMS',
+                   'edd16cfb8abf3f12026718dfb5afcee40032dde5053d9f2e92cc39b3bd9dcbb1', 19),
+    'nucleotide': (NUCLEOTIDE_RELEASE, '', 'nucleotide_models.SHA256SUMS',
+                   '4ead0cec7a7f6f6f815bca99411ada1dee4c4fbb1a290e1509d30dd3d8a827a0', 7),
+}
 # Kaggle answers requests with the generic Python User-Agent with HTTP 404 when it throttles them, so
 # send our own, retry with increasing waits and download only a few files at a time.
 USER_AGENT = f'phyloai/{__version__} (+https://github.com/KulyaNikita/PhyloAI)'
@@ -46,7 +58,7 @@ def manifest_file(name):
 
 def request(method, **fields):
     # No SDK, cookie jar, Authorization header, or credential-file access.
-    return urlopen(Request(API + method, data=json.dumps(dict(RELEASE, **fields)).encode(),
+    return urlopen(Request(API + method, data=json.dumps(fields).encode(),
                            headers={'Content-Type': 'application/json', 'User-Agent': USER_AGENT}), timeout=120)
 
 
@@ -66,10 +78,8 @@ def relative(name):
 
 
 def download(output, family='fisher'):
-    six_state = family == '6-state-la'
-    manifest = manifest_file('six_state_la_models.SHA256SUMS' if six_state else 'protein_models.SHA256SUMS')
-    manifest_sha256 = 'edd16cfb8abf3f12026718dfb5afcee40032dde5053d9f2e92cc39b3bd9dcbb1' if six_state else MANIFEST_SHA256
-    prefix = 'PhyloAI-6-state-LA-Kaggle/PhyloAI-6-state-LA-Kaggle' if six_state else PREFIX
+    release, prefix, filename, manifest_sha256, file_count = FAMILIES[family]
+    manifest = manifest_file(filename)
     if digest(manifest) != manifest_sha256:
         raise ValueError('Bundled release checksum manifest has changed')
     expected = {}
@@ -77,15 +87,14 @@ def download(output, family='fisher'):
         checksum, name = line.split(maxsplit=1)
         name = name.lstrip('*')
         relative(name)
-        expected[prefix + '/' + name] = checksum
-    file_count = 19 if six_state else 105
+        expected[prefix + name] = checksum
     if len(expected) != file_count:
         raise ValueError(f'Expected checksums for {file_count} release files')
     output.mkdir(parents=True, exist_ok=True)
 
     def fetch(name, expected=None):
-        local_name = name.removeprefix(prefix + '/')
-        if six_state and local_name == 'README.md':
+        local_name = name.removeprefix(prefix)
+        if family == '6-state-la' and local_name == 'README.md':
             local_name = 'README-6-state-LA.md'
         target = output / relative(local_name)
         if target.exists():
@@ -96,8 +105,9 @@ def download(output, family='fisher'):
         partial = target.with_name(target.name + '.download')
         for attempt in range(len(RETRY_WAITS) + 1):
             try:
-                with request('DownloadModelInstanceVersion', path=name) as response, partial.open('wb') as handle:
-                    shutil.copyfileobj(response, handle)
+                with request('DownloadModelInstanceVersion', path=name, **release) as response:
+                    with partial.open('wb') as handle:
+                        shutil.copyfileobj(response, handle)
                 if digest(partial) != expected:
                     raise ValueError(f'Download verification failed: {name}')
                 partial.replace(target)
@@ -113,8 +123,13 @@ def download(output, family='fisher'):
 
     with ThreadPoolExecutor(max_workers=PARALLEL_DOWNLOADS) as pool:
         list(pool.map(lambda name: fetch(name, expected[name]), sorted(expected)))
-    models = list(output.glob('PhyloAI-*-6-LA/saved_model.pb' if six_state else 'PhyloAI-Fisher-*/saved_model.pb'))
-    model_count = 3 if six_state else 15
+    if family == 'nucleotide':
+        models = [name for name in NUCLEOTIDE_FILES if (output / name).is_file()]
+        model_count = len(NUCLEOTIDE_FILES)
+    else:
+        six_state = family == '6-state-la'
+        models = list(output.glob('PhyloAI-*-6-LA/saved_model.pb' if six_state else 'PhyloAI-Fisher-*/saved_model.pb'))
+        model_count = 3 if six_state else 15
     if len(models) != model_count:
         raise ValueError(f'Expected {model_count} networks; found {len(models)}')
     print(f'All {len(expected)} files verified; {model_count} {family} models installed in {output.resolve()}')
@@ -150,7 +165,7 @@ def build_parser(prog=None):
                         help='Folder for the networks (default: %(default)s)')
     parser.add_argument('--detector', type=Path, default=paths.detector_path(),
                         help='File for ModelDetector (default: %(default)s)')
-    parser.add_argument('--family', choices=['all', *FAMILIES, 'none'], default='all',
+    parser.add_argument('--family', choices=['all', 'fisher', '6-state-la', 'none'], default='all',
                         help='Network families to download; none downloads only ModelDetector (default: all)')
     parser.add_argument('--no-detector', action='store_true', help='Do not download ModelDetector')
     return parser

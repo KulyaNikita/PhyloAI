@@ -22,3 +22,17 @@ def test_fixed_seed_functions():
     layer = tf_keras.layers.Dense(2)
     layer.build((None, 3))
     assert layer.kernel.shape == (3, 2)
+
+
+def test_nucleotide_training_options():
+    inputs = ["--training-data", "sites.npy", "--topology-data", "labels.npy",
+              "--length-data", "lengths.npy", "--substitution-model", "GTR"]
+    dna = inputs + ["--method", "nucleotide"]
+    args = train.arguments(dna)
+    assert (args.architecture, args.length_transform, args.batch_size) == ("gtr", "raw", 64)
+    assert args.nucleotide_config["optimizer"] == "nadam"
+    for extra in (["--architecture", "b1"], ["--length-transform", "log10"]):
+        with pytest.raises(SystemExit):
+            train.arguments(dna + extra)
+    with pytest.raises(SystemExit):
+        train.arguments(inputs + ["--architecture", "gtr"])

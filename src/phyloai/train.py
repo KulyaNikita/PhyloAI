@@ -1,7 +1,7 @@
-"""Train fixed-length full-pattern, Fisher, or six-state-LA networks (`phyloai train`).
+"""Train fixed-length full-pattern, Fisher, six-state-LA, or nucleotide networks (`phyloai train`).
 
-Frequency .npy shards contain 160,000 alphabetical-order site-pattern columns.
-Fisher and six-state-LA require matching --length-data .npy files containing raw
+Raw frequency shards contain 160,000 protein or 256 nucleotide site-pattern columns.
+Fisher, six-state-LA and nucleotide models require matching --length-data .npy files containing raw
 alignment lengths. No PCA, random projection, or shallow architecture is used.
 Feature selection and normalization use training rows only.
 Raw Fisher/six-state runs save transformed .features.npy arrays. Reuse them
@@ -30,7 +30,7 @@ def arguments(argv=None, prog=None):
                         help="Matching topology-label shards in the same order")
     parser.add_argument("--substitution-model", required=True,
                         help="Training-data substitution model, e.g. LG, Dayhoff, Q.plant")
-    parser.add_argument("--method", choices=("fisher", "six-state", "raw"),
+    parser.add_argument("--method", choices=("fisher", "six-state", "raw", "nucleotide"),
                         default="fisher")
     parser.add_argument("--input-format", choices=("raw", "recoded", "selected"), default="raw")
     parser.add_argument("--recoding", choices=tuple(SCHEMES),
@@ -39,8 +39,8 @@ def arguments(argv=None, prog=None):
     parser.add_argument('--selector-model', type=Path,
                         help='Matching .npz selector with original train/validation rows; required for --input-format selected')
     parser.add_argument("--length-data", type=Path, nargs="+",
-                        help="Raw lengths as .npy (N,) or (N,1), one matching file per frequency shard; required for fisher/six-state")
-    parser.add_argument("--architecture", choices=("b1", "b3"))
+                        help="Raw lengths as .npy (N,) or (N,1), one matching file per frequency shard; required for fisher/six-state/nucleotide")
+    parser.add_argument("--architecture", choices=("b1", "b3", "gtr"))
     parser.add_argument("--length-transform", choices=("none", "raw", "log10", "both"),
                         default=None)
     parser.add_argument("--selector-output", type=Path)
@@ -49,17 +49,31 @@ def arguments(argv=None, prog=None):
     parser.add_argument("--validation-fraction", type=float)
     parser.add_argument("--seed", type=int)
     parser.add_argument("--score-batch-size", type=int, default=64)
-    parser.add_argument("--batch-size", type=int, default=256)
+    parser.add_argument("--batch-size", type=int)
     parser.add_argument("--epochs", type=int, default=200)
     parser.add_argument("--patience", type=int)
     parser.add_argument("--dropout", type=float)
     parser.add_argument("--l2", type=float)
     parser.add_argument("--activation", choices=("relu", "tanh"))
-    parser.add_argument("--learning-rate", type=float, default=0.001)
+    parser.add_argument("--learning-rate", type=float)
     parser.add_argument("--threads", type=int,
                         default=max(1, int(os.environ.get('NSLOTS', os.cpu_count() or 1))))
     args = parser.parse_args(argv)
-    if args.selected_patterns is None and args.input_format != 'selected':
+    dna = args.method == 'nucleotide'
+    if dna:
+        from phyloai.optuna_hparams import nn_topology_configs
+        args.nucleotide_config = nn_topology_configs['PhyloAI-GTR']
+        if args.architecture not in (None, 'gtr') or args.length_transform not in (None, 'raw'):
+            parser.error('Nucleotide training requires --architecture gtr and raw lengths')
+        if args.input_format != 'raw' or args.selected_patterns is not None:
+            parser.error('Nucleotide training requires raw 256-column frequencies without selection')
+        if any(value is not None for value in (args.dropout, args.l2, args.activation)):
+            parser.error('The GTR architecture fixes activation, dropout and regularization per layer')
+        args.architecture = 'gtr'
+        args.length_transform = 'raw'
+    elif args.architecture == 'gtr':
+        parser.error('--architecture gtr requires --method nucleotide')
+    if not dna and args.selected_patterns is None and args.input_format != 'selected':
         args.selected_patterns = 10000
     if args.length_transform is None:
         args.length_transform = 'none' if args.method == 'raw' else 'log10'
@@ -67,12 +81,14 @@ def arguments(argv=None, prog=None):
         if args.length_transform != 'none' or args.length_data:
             parser.error('--method raw is fixed-length and does not accept length inputs')
     elif args.length_transform == 'none' or not args.length_data:
-        parser.error('Fisher Fisher and six-state-LA require --length-data and a length transform')
+        parser.error('Fisher, six-state-LA and nucleotide models require --length-data and a length transform')
     aware = args.length_transform != 'none'
-    modern = args.method == 'fisher' or (args.method == 'six-state' and aware)
+    modern = dna or args.method == 'fisher' or (args.method == 'six-state' and aware)
     if args.architecture is None:
         args.architecture = 'b1' if args.method == 'fisher' else 'b3'
     defaults = {
+        'batch_size': args.nucleotide_config['batch_size'] if dna else 256,
+        'learning_rate': args.nucleotide_config['learning_rate'] if dna else 0.001,
         'validation_fraction': 0.2 if modern else 0.04,
         'seed': 13 if modern else 42,
         'patience': 20 if modern or aware else 50,
