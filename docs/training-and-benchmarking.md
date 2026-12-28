@@ -6,7 +6,7 @@ on simulated protein or nucleotide alignments. Installation and tree reconstruct
 covered in the main README. [Main README](../README.md)
 
 Run the examples from the repository root after activating the PhyloAI environment.
-The simulation examples use the supplied training scheme. [Training scheme](../training_scheme.txt)
+The protein training examples use the supplied [training scheme](../training_scheme.txt).
 
 ## Training protein quartet models
 
@@ -193,6 +193,59 @@ phyloai train \
 Six-state recoding is not repeated, and no Fisher selector is required.
 When transformed arrays are supplied, the trainer uses them directly without
 creating another copy. Supply raw, untransformed lengths as before.
+
+## Training nucleotide quartet filters
+
+For nucleotide alignments, PhyloAI uses PhyloAI-GTR across substitution models and
+skips model selection. PhyloAI-GTR predicts one of three unrooted quartet topologies
+from 256 nucleotide site-pattern frequencies (4⁴) and one raw effective alignment
+length, the number of sites remaining after excluding positions with gaps or
+ambiguous bases in any of the four sequences.
+
+Optionally, `phyloai run --rp-model PATH` applies a reconstructibility predictor
+(RP) before topology prediction. The RP network uses the same inputs to estimate
+the probability that PhyloAI-GTR will predict the correct topology. Only quartets
+with a score at or above `--rp-threshold` (default 0.5) proceed to PhyloAI-GTR.
+
+### Training data for the released RP networks
+
+We simulated quartet alignments of 50 to 1,000,000 bp with PolyMoSim 1.2.0 under
+GTR+I+G. Training covered all three resolved topologies and ten branch-length
+conditions: `farris`, `felsenstein`, `longbr`, `extralong`, `shortbr`, `singlong`,
+`singshort`, `shortint`, `normbr` and `intermedbr`. The `--brlen_mode all` option also
+simulates star trees. These are excluded from training because they have no
+unique resolved topology.
+
+For each resolved quartet, we compared the pretrained PhyloAI-GTR prediction
+with the simulated topology. The training label is **1 for a correct prediction**
+and **0 for an incorrect prediction**. Both RP networks used the same 3,300,000
+labelled quartets, split into 2,640,000 training examples (80%) and 660,000
+validation examples (20%). These counts describe the released networks. The
+current [training scheme](../training_scheme.txt) specifies a different number
+of replicates.
+
+### Class weighting
+
+Both RP networks used the same architecture, a single sigmoid output and binary
+cross-entropy loss. PhyloAI-RP-GTR gave every example a weight of 1.
+PhyloAI-RP-CW-GTR used inverse-frequency weights calculated from the training
+split as $w_c = N / (2N_c)$, where $N$ is the total number of training examples
+and $N_c$ is the number in class $c$. This gave each class equal total weight
+in the training loss.
+
+| PhyloAI-GTR prediction | Label | Training examples | PhyloAI-RP-GTR weight | PhyloAI-RP-CW-GTR weight |
+|---|---:|---:|---:|---:|
+| Incorrect | 0 | 240,024 | 1 | 5.49945 |
+| Correct | 1 | 2,399,976 | 1 | 0.550006 |
+
+At the default threshold of 0.5, the unweighted model retained more correct
+predictions in simulations, while the class-weighted model discarded more
+incorrect predictions. The difference in filtering stringency depends on the
+threshold.
+
+`phyloai train-rp` calculates class weights automatically for each training split.
+Use `--no-class-weights` for unweighted training. The [README examples](../README.md#train-a-nucleotide-reconstructibility-predictor)
+show how to train both variants on the same simulated data.
 
 ## Benchmarking on simulated nucleotide alignments
 
