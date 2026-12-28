@@ -9,6 +9,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+import numpy as np
 import pytest
 
 from phyloai import paths
@@ -33,26 +34,35 @@ def test_run_lg_astraq(tmp_path):
 
 
 @pytest.mark.skipif(shutil.which("ASTRAQ") is None, reason="ASTRAQ not installed")
-def test_run_nucleotide(tmp_path):
+@pytest.mark.parametrize("model,threshold", [("PhyloAI-RP-GTR.keras", "0"), ("PhyloAI-RP-CW-GTR.keras", None)])
+def test_run_nucleotide(tmp_path, model, threshold):
     pytest.importorskip("tensorflow")
-    rp = paths.models_dir() / "PhyloAI-RP-GTR.keras"
+    rp = paths.models_dir() / model
     if not rp.is_file() or not (paths.models_dir() / "PhyloAI-GTR/saved_model.pb").is_file():
         pytest.skip("Nucleotide networks not downloaded")
     alignment = tmp_path / "gene.fna"
     alignment.write_text("".join(f">taxon{i}\n{'ACGT' * 25}{base * 10}\n"
                                  for i, base in enumerate("ACGTACGT")))
     output = tmp_path / "results"
+    cutoff = ["--rp-threshold", threshold] if threshold is not None else []
     result = subprocess.run(
         [sys.executable, "-m", "phyloai", "run", "--alignment", str(alignment), "--output", str(output),
          "--detector", str(tmp_path / "missing.h5"), "--quartet-proportion", "0.5", "--batch-size", "5",
-         "--rp-model", str(rp), "--rp-threshold", "0", "--softmax-filter", "0.3"],
+         "--rp-model", str(rp), *cutoff, "--softmax-filter", "0.3"],
         capture_output=True, text=True)
     assert result.returncode == 0, result.stdout + result.stderr
     summary = json.loads((output / "run_summary.json").read_text())
     assert summary["sequence_type"] == "DNA"
     gene = summary["alignments"][0]
     assert gene["network"] == "PhyloAI-GTR" and gene["length_transform"] == "raw"
-    assert gene["sampled_quartets"] == gene["quartets"] == 35
+    assert gene["sampled_quartets"] == 35
+    assert gene["quartets"] + gene["rp_discarded_quartets"] == 35
+    assert len((output / "quartets.qmc").read_text().splitlines()) == gene["quartets"]
+    if threshold is None:
+        assert summary["rp_threshold"] == 0.5
+        assert 0 < gene["rp_discarded_quartets"] < 35
+    else:
+        assert gene["quartets"] == 35
 
 
 @pytest.mark.skipif(shutil.which("ASTRAQ") is None, reason="ASTRAQ not installed")
@@ -74,3 +84,26 @@ def test_custom_dna_network(tmp_path):
     gene = summary["alignments"][0]
     assert gene["network"] == model.name and gene["substitution_model"] is None
     assert gene["quartets"] == 15
+
+
+@pytest.mark.skipif(shutil.which("PolyMoSim") is None, reason="PolyMoSim not installed")
+def test_train_rp(tmp_path):
+    pytest.importorskip("tensorflow")
+    if not (paths.models_dir() / "PhyloAI-GTR/saved_model.pb").is_file():
+        pytest.skip("PhyloAI-GTR not downloaded")
+    command = [sys.executable, "-m", "phyloai", "train-rp", "-sequence_type", "DNA",
+               "--model", "GTR", "--epochs", "1"]
+    weighted = tmp_path / "weighted"
+    subprocess.run([*command, "--topology", "all", "--brlen_mode", "all", "--replicates", "2",
+                    "--seqlen", "100", "--output_dir", str(weighted)], check=True)
+    # Three topologies, ten resolved scenarios and two replicates. Stars are excluded.
+    assert np.load(weighted / "trainFrequency.npy").shape == (60, 256)
+    assert np.load(weighted / "trainLength.npy").shape == (60, 1)
+    assert set(np.load(weighted / "trainCorrectness.npy")) == {0, 1}
+    unweighted = tmp_path / "unweighted"
+    subprocess.run([*command, "--no-class-weights", "--training-data", str(weighted / "trainFrequency.npy"),
+                    "--length-data", str(weighted / "trainLength.npy"),
+                    "--correctness-data", str(weighted / "trainCorrectness.npy"),
+                    "--output_dir", str(unweighted)], check=True)
+    for folder in (weighted, unweighted):
+        assert (folder / "PhyloAI-RP-GTR.keras").stat().st_size > 0
