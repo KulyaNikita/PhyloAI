@@ -301,6 +301,21 @@ def reconstruct(method, args, taxa, environment):
     return elapsed
 
 
+def show_progress(done, total, genes_done=None, genes_total=None, finish=False):
+    """Show processed quartets and, for directory inputs, completed genes."""
+    def bar(label, current, maximum):
+        filled = min(24, int(24 * current / maximum))
+        return f'{label} [{"#" * filled}{"-" * (24 - filled)}] {current:,}/{maximum:,} ({current / maximum:.0%})'
+
+    parts = []
+    if genes_total is not None:
+        parts.append(bar('Genes', genes_done, genes_total))
+    parts.append(bar('Quartets', done, total))
+    terminal = sys.stdout.isatty()
+    print(('\r' if terminal else '') + ' | '.join(parts),
+          end='\n' if finish or not terminal else '', flush=True)
+
+
 def run(args):
     start = time.perf_counter()
     for variable in ('OMP_NUM_THREADS', 'OPENBLAS_NUM_THREADS', 'MKL_NUM_THREADS',
@@ -398,6 +413,14 @@ def run(args):
             gene.mkdir()
             normalized = gene / 'alignment.fasta'
             normalized.write_text(''.join(f'>{taxa[name]}\n{sequence}\n' for name, sequence in zip(names, sequences)))
+            total = math.comb(len(names), 4)
+            if sampling:
+                # Match QPC's rounding for full sampling batches and the final batch.
+                draw = math.floor(args.batch_size / args.quartet_proportion + 0.5)
+                batches, remainder = divmod(total, draw)
+                total = batches * args.batch_size + math.floor(remainder * args.batch_size / draw + 0.5)
+            genes = len(paths) if args.alignment.is_dir() else None
+            next_progress = 0.0
             counter_start = time.perf_counter()
             options = dict(skip_proportion=1 - args.quartet_proportion, seed=args.seed) if sampling else {}
             counter = qpc.QuartetPatternCounter(str(normalized), 'D' if dna else 'P', args.threads, 0, **options)
@@ -412,6 +435,9 @@ def run(args):
                 writer = csv.writer(handle, delimiter='\t')
                 writer.writerow(['taxon1', 'taxon2', 'taxon3', 'taxon4', 'effective_length', 'topology', 'p0', 'p1', 'p2'])
                 while True:
+                    if counted < total and time.perf_counter() >= next_progress:
+                        show_progress(counted, total, index, genes)
+                        next_progress = time.perf_counter() + 1.0
                     tick = time.perf_counter()
                     if sampling:
                         n = counter.next_quartet_pattern_frequencies_with_lengths_with_quartet_combinations(
@@ -465,6 +491,8 @@ def run(args):
                         qmc.write(f'{a},{b}|{c},{d}\n')
                         writer.writerow([*(names[i] for i in local), int(lengths[row]), topology, *map(float, probability)])
                         written += 1
+            if counted:
+                show_progress(counted, counted, index + 1, genes, finish=True)
             if not sampling and counted != math.comb(len(names), 4):
                 raise ValueError(f'QPC returned {counted} quartets; expected {math.comb(len(names), 4)}')
             if not written:
