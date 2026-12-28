@@ -662,10 +662,12 @@ class SavedModelNetwork:
         self._saved = tf.saved_model.load(str(path))  # Keep a reference: the signature needs it.
         self._signature = self._saved.signatures["serving_default"]
         specs = self._signature.structured_input_signature[1]
-        patterns = sorted(name for name in specs if name != LENGTH_INPUT)
+        # PhyloAI-GTR was exported with positional inputs (256 frequencies, raw length).
+        length = 'args_0_1' if set(specs) == {'args_0', 'args_0_1'} else LENGTH_INPUT
+        patterns = sorted(name for name in specs if name != length)
         if len(patterns) != 1:
             raise ValueError(f"{path}: unexpected network inputs {sorted(specs)}")
-        self._names = patterns + ([LENGTH_INPUT] if LENGTH_INPUT in specs else [])
+        self._names = patterns + ([length] if length in specs else [])
         self.inputs = [specs[name] for name in self._names]  # TensorSpecs, see validate_network_inputs.
 
     def __call__(self, features: Any, training: bool = False) -> Any:
@@ -750,7 +752,7 @@ def validate_network_inputs(network: Any, features: Any, spec: ModelSpec) -> Non
         raise ValueError(f"Model {spec.name}: expects {expected_shapes}, prepared {supplied_shapes}; kind={spec.kind}, selector={spec.selector}, reducer={spec.reducer}, length_input={spec.length_input}, length_transform={spec.length_transform}. Check the uploaded runner version and any stale model_manifest.json.")
 
 
-def predict(network: Any, features: Any, batch_size: int) -> np.ndarray:
+def predict(network: Any, features: Any, batch_size: int, columns: int = 3) -> np.ndarray:
     try:
         output = network.predict(features, batch_size=batch_size, verbose=0)
     except AttributeError:
@@ -760,8 +762,8 @@ def predict(network: Any, features: Any, batch_size: int) -> np.ndarray:
             raise ValueError(f"Network returned multiple outputs: {tuple(output)}")
         output = next(iter(output.values()))
     output = np.asarray(output)
-    if output.ndim != 2 or output.shape[1] != 3:
-        raise ValueError(f"Expected network output (samples, 3); got {output.shape}")
+    if output.ndim != 2 or output.shape[1] != columns:
+        raise ValueError(f"Expected network output (samples, {columns}); got {output.shape}")
     return output
 
 

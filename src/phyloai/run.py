@@ -1,4 +1,4 @@
-"""Protein MSA -> ModelDetector -> PhyloAI quartets -> amalgamated tree.
+"""Reconstruct a tree from protein or nucleotide alignments. DNA uses PhyloAI-GTR without ModelDetector.
 
 Examples (after `phyloai download-models`):
   phyloai run --alignment proteins.fasta --family fisher --method astraq --output results
@@ -11,7 +11,7 @@ By default the networks and ModelDetector are read from the PhyloAI data folder
 
 A directory is a per-gene analysis: select a model independently for each MSA,
 pool the predicted quartets, and reconstruct one final tree. Input taxon IDs
-must be consistent across genes. Supported families are Fisher, 6-state-LA,
+must be consistent across genes. Supported protein families are Fisher, 6-state-LA,
 and original full-pattern DeepNNPhylogeny. No PCA or random projection is used.
 Use --substitution-model to skip ModelDetector and apply the specified model
 to every input alignment. ModelDetector and its weights are then not required.
@@ -58,27 +58,52 @@ def arguments(argv=None, prog=None):
     p.add_argument('--family', choices=['fisher', '6-state-la', 'deepnnphylogeny'], default='fisher')
     p.add_argument('--method', choices=['astral', 'qfm', 'astraq', 'astraqw', 'all'], default='astraq',
                    help='all runs ASTRAL, QFM-FI, ASTRAQ and ASTRAQw')
+    p.add_argument('--softmax-filter', type=float,
+                   help='Retain quartets with maximum topology probability at least this value (0 to 1)')
+    p.add_argument('--rp-model', type=Path,
+                   help='Optional PhyloAI-RP model for DNA')
+    p.add_argument('--rp-threshold', type=float,
+                   help='Minimum RP score to proceed to GTR prediction (0 to 1, default: 0.5)')
     p.add_argument('--output', type=Path, required=True, help='New output directory; existing directories are not overwritten')
-    p.add_argument('--batch-size', type=int, default=64, help='QPC/prediction batch; raw frequency buffer uses 640000 bytes per row')
+    p.add_argument('--batch-size', type=int, default=1000, help='QPC/prediction batch (default: 1000)')
     p.add_argument('--threads', type=int, default=1)
     p.add_argument('--seed', type=int, default=13)
+    p.add_argument('--quartet-proportion', type=float, default=1.0,
+                   help='Fraction of quartets to count and predict (0 < fraction <= 1; default: 1)')
     p.add_argument('--astral', default='astral', help='Installed command or JAR')
     p.add_argument('--qfm', default='QFM-FI', help='Installed command or JAR')
     p.add_argument('--astraq', default='ASTRAQ', help='Installed executable')
     a = p.parse_args(argv)
     if a.batch_size < 1 or a.threads < 1:
         p.error('--batch-size and --threads must be positive')
+    if a.softmax_filter is not None and not 0 <= a.softmax_filter <= 1:
+        p.error('--softmax-filter must be between 0 and 1')
+    if a.rp_threshold is not None and a.rp_model is None:
+        p.error('--rp-threshold requires --rp-model')
+    if a.rp_threshold is None:
+        a.rp_threshold = 0.5
+    if not 0 <= a.rp_threshold <= 1:
+        p.error('--rp-threshold must be between 0 and 1')
+    if not 0 < a.quartet_proportion <= 1 or 1.0 - a.quartet_proportion == 1.0:
+        p.error('--quartet-proportion must be in (0, 1] and large enough for floating-point precision')
     return a
 
 
 def alignment_paths(path):
     if path.is_file():
         return [path.resolve()]
-    extensions = {'.fa', '.fas', '.fasta', '.faa', '.phy', '.phylip', '.aln', '.nex', '.nexus'}
+    extensions = {'.fa', '.fas', '.fasta', '.faa', '.fna', '.phy', '.phylip', '.aln', '.nex', '.nexus'}
     paths = sorted(p.resolve() for p in path.iterdir() if p.is_file() and p.suffix.lower() in extensions)
     if not paths:
         raise ValueError(f'No supported alignment files in {path}')
     return paths
+
+
+def detect_sequence_type(sequences, path):
+    symbols = set(''.join(sequences)) - set('-?.X')
+    if not symbols:
+        raise ValueError(f'{path}: no sequence symbols available to detect the datatype')
+    return 'DNA' if symbols <= set('ACGTURYSWKMBDHVN') else 'AA'
 
 
 def read_alignment(path, format_name):
@@ -284,15 +309,15 @@ def run(args):
     os.environ['TF_NUM_INTEROP_THREADS'] = '1'
     os.environ.setdefault('TF_CPP_MIN_LOG_LEVEL', '2')
     import numpy as np
+    if args.rp_model:
+        from phyloai.train import use_keras2
+        use_keras2()  # The released RP networks were saved with Keras 2.
     import tensorflow as tf
     import QuartetPatternCounterModule as qpc
-    from phyloai.benchmark import load_network, prepare_features, validate_network_inputs, predict
+    from phyloai.benchmark import ModelSpec, load_network, prepare_features, validate_network_inputs, predict
     tf.config.threading.set_intra_op_parallelism_threads(args.threads)
     tf.config.threading.set_inter_op_parallelism_threads(1)
     check_qpc(qpc)
-    if args.substitution_model is None and not args.detector.is_file():
-        raise FileNotFoundError(f'ModelDetector not found: {args.detector}. Run `phyloai download-models`, '
-                                'use --detector, or choose a model with --substitution-model.')
     methods = ['astral', 'qfm', 'astraq', 'astraqw'] if args.method == 'all' else [args.method]
     for method in methods:
         executable = {'astral': args.astral, 'qfm': args.qfm, 'astraq': args.astraq, 'astraqw': args.astraq}[method]
@@ -300,25 +325,44 @@ def run(args):
             raise FileNotFoundError(f'{method} command/JAR not found: {executable}')
     paths = alignment_paths(args.alignment)
     taxa = {}
+    types = set()
     for path in paths:
-        names, _ = read_alignment(path, args.format)
+        names, sequences = read_alignment(path, args.format)
+        types.add(detect_sequence_type(sequences, path))
         for name in names:
             if name not in taxa:
                 taxa[name] = str(len(taxa) + 1)
+    if len(types) != 1:
+        raise ValueError('Input directory contains both nucleotide and protein alignments')
+    sequence_type = types.pop()
+    print(f'Detected sequence type: {sequence_type}', flush=True)
+    dna = sequence_type == 'DNA'
+    if dna and (args.substitution_model is not None or args.family != 'fisher'):
+        raise ValueError('DNA uses PhyloAI-GTR directly; omit --substitution-model and --family')
+    if dna and getattr(qpc, 'DNA_PATTERN_ORDER', 'ACGT') != 'ACGT':
+        raise ValueError('QPC must use ACGT pattern order for DNA')
+    if args.rp_model and not dna:
+        raise ValueError('--rp-model requires nucleotide alignments')
+    if not dna and args.substitution_model is None and not args.detector.is_file():
+        raise FileNotFoundError(f'ModelDetector not found: {args.detector}. Run `phyloai download-models`, '
+                                'use --detector, or choose a model with --substitution-model.')
+    rp_network = load_network(args.rp_model) if args.rp_model else None
     args.output = args.output.resolve()
     args.output.mkdir(parents=True, exist_ok=False)
     (args.output / 'taxa.json').write_text(json.dumps(taxa, indent=2) + '\n')
-    detector = load_detector(args.detector, tf) if args.substitution_model is None else None
+    detector = load_detector(args.detector, tf) if not dna and args.substitution_model is None else None
     summaries = []
+    retained_taxa = set()
+    sampling = args.quartet_proportion < 1
     with (args.output / 'quartets.tre').open('w') as newick, (args.output / 'quartets.qmc').open('w') as qmc:
         for index, path in enumerate(paths):
             record_start = time.perf_counter()
             names, sequences = read_alignment(path, args.format)
             if detector is None:
-                substitution = args.substitution_model
+                substitution = 'GTR' if dna else args.substitution_model
                 scores = None
                 detector_seconds = 0.0
-                selection_source = 'user'
+                selection_source = 'fixed' if dna else 'user'
             else:
                 selected_start = time.perf_counter()
                 scores = np.asarray(detector(detector_features(sequences, args.seed + index), training=False))[0]
@@ -327,7 +371,12 @@ def run(args):
                 substitution = DETECTOR_LABELS[int(np.argmax(scores))]
                 detector_seconds = time.perf_counter() - selected_start
                 selection_source = 'ModelDetector'
-            folder, spec = model_files(args.models, substitution, args.family)
+            if dna:
+                sequences = [seq.replace('U', 'T') for seq in sequences]
+                folder = args.models
+                spec = ModelSpec('PhyloAI-GTR', 'PhyloAI-GTR', length_input='separate')
+            else:
+                folder, spec = model_files(args.models, substitution, args.family)
             print(f'{path.name}: {selection_source}={substitution}; network={spec.name}', flush=True)
             network_start = time.perf_counter()
             network = load_network(folder / spec.model)
@@ -348,56 +397,92 @@ def run(args):
             normalized = gene / 'alignment.fasta'
             normalized.write_text(''.join(f'>{taxa[name]}\n{sequence}\n' for name, sequence in zip(names, sequences)))
             counter_start = time.perf_counter()
-            counter = qpc.QuartetPatternCounter(str(normalized), 'P', args.threads, 0)
+            options = dict(skip_proportion=1 - args.quartet_proportion, seed=args.seed) if sampling else {}
+            counter = qpc.QuartetPatternCounter(str(normalized), 'D' if dna else 'P', args.threads, 0, **options)
             counter_seconds = time.perf_counter() - counter_start
-            frequency = np.empty((args.batch_size, 160000), np.float32)
+            frequency = np.empty((args.batch_size, 256 if dna else 160000), np.float32)
             lengths = np.empty(args.batch_size, np.uint32)
             combinations = itertools.combinations(range(len(names)), 4)
-            counted = written = skipped = 0
-            preprocessing_seconds = prediction_seconds = 0.0
+            sampled_ids = np.empty((args.batch_size, 4), np.uint16) if sampling else None
+            counted = written = skipped = rp_discarded = low_softmax = 0
+            preprocessing_seconds = prediction_seconds = rp_prediction_seconds = 0.0
             with gzip.open(gene / 'predictions.tsv.gz', 'wt') as handle:
                 writer = csv.writer(handle, delimiter='\t')
                 writer.writerow(['taxon1', 'taxon2', 'taxon3', 'taxon4', 'effective_length', 'topology', 'p0', 'p1', 'p2'])
                 while True:
                     tick = time.perf_counter()
-                    n = counter.next_quartet_pattern_frequencies_with_lengths(frequency, lengths)
+                    if sampling:
+                        n = counter.next_quartet_pattern_frequencies_with_lengths_with_quartet_combinations(
+                            frequency, lengths, sampled_ids)
+                    else:
+                        n = counter.next_quartet_pattern_frequencies_with_lengths(frequency, lengths)
                     counter_seconds += time.perf_counter() - tick
                     if not n:
                         break
-                    positions = [next(combinations) for _ in range(n)]
+                    positions = sampled_ids[:n] if sampling else [next(combinations) for _ in range(n)]
                     counted += n
                     valid = (lengths[:n] > 0) & np.isfinite(frequency[:n]).all(axis=1)
                     skipped += int((~valid).sum())
                     if not valid.any():
                         continue
                     tick = time.perf_counter()
-                    features, _ = prepare_features(spec, frequency[:n][valid], lengths[:n][valid], selector)
+                    if dna:
+                        features = [frequency[:n][valid], lengths[:n][valid, None].astype(np.float32)]
+                    else:
+                        features, _ = prepare_features(spec, frequency[:n][valid], lengths[:n][valid], selector)
                     validate_network_inputs(network, features, spec)
                     preprocessing_seconds += time.perf_counter() - tick
                     tick = time.perf_counter()
+                    valid_rows = np.flatnonzero(valid)
+                    if rp_network is not None:
+                        rp_scores = predict(rp_network, features, args.batch_size, columns=1)[:, 0]
+                        if len(rp_scores) != len(valid_rows) or not np.all((0 <= rp_scores) & (rp_scores <= 1)):
+                            raise ValueError('Invalid PhyloAI-RP correctness scores')
+                        accepted = rp_scores >= args.rp_threshold
+                        rp_discarded += int((~accepted).sum())
+                        rp_prediction_seconds += time.perf_counter() - tick
+                        if not accepted.any():
+                            continue
+                        features = [values[accepted] for values in features]
+                        valid_rows = valid_rows[accepted]
+                        tick = time.perf_counter()
                     probabilities = predict(network, features, args.batch_size)
                     prediction_seconds += time.perf_counter() - tick
                     if not np.isfinite(probabilities).all() or (probabilities < 0).any() or not np.allclose(probabilities.sum(axis=1), 1, atol=1e-4):
                         raise ValueError(f'{spec.name}: invalid topology probabilities')
-                    for row, probability in zip(np.flatnonzero(valid), probabilities):
+                    for row, probability in zip(valid_rows, probabilities):
+                        if args.softmax_filter is not None and probability.max() < args.softmax_filter:
+                            low_softmax += 1
+                            continue
                         local = positions[row]
                         ids = [taxa[names[i]] for i in local]
+                        retained_taxa.update(ids)
                         topology = int(probability.argmax())
                         a, b, c, d = [ids[i] for i in ((0, 1, 2, 3), (0, 2, 1, 3), (0, 3, 1, 2))[topology]]
                         newick.write(f'(({a},{b}),({c},{d}));\n')
                         qmc.write(f'{a},{b}|{c},{d}\n')
                         writer.writerow([*(names[i] for i in local), int(lengths[row]), topology, *map(float, probability)])
                         written += 1
-            if counted != math.comb(len(names), 4):
+            if not sampling and counted != math.comb(len(names), 4):
                 raise ValueError(f'QPC returned {counted} quartets; expected {math.comb(len(names), 4)}')
             if not written:
+                if not counted:
+                    raise ValueError(f'{path}: --quartet-proportion selects zero quartets; increase it')
+                if low_softmax:
+                    raise ValueError(f'{path}: no quartets passed the softmax filter of {args.softmax_filter}')
+                if rp_discarded:
+                    raise ValueError(f'{path}: no quartets passed the PhyloAI-RP filter of {args.rp_threshold}')
                 raise ValueError(f'{path}: no quartets with usable overlapping sites')
             summaries.append(dict(alignment=str(path), taxa=len(names), sites=len(sequences[0]),
                                   substitution_model=substitution, network=spec.name, model_directory=str(folder.resolve()),
                                   selector=spec.selector, recoding=spec.recoding, length_transform=spec.length_transform,
                                   model_selection=selection_source,
                                   detector_probabilities=dict(zip(DETECTOR_LABELS, map(float, scores))) if scores is not None else None,
-                                  quartets=written, skipped_quartets=skipped, detector_seconds=detector_seconds,
+                                  total_possible_quartets=math.comb(len(names), 4), sampled_quartets=counted,
+                                  quartets=written, skipped_quartets=skipped + rp_discarded + low_softmax,
+                                  unusable_site_quartets=skipped, rp_discarded_quartets=rp_discarded,
+                                  low_softmax_quartets=low_softmax, detector_seconds=detector_seconds,
+                                  rp_prediction_seconds=rp_prediction_seconds,
                                   network_load_seconds=load_seconds, counter_seconds=counter_seconds,
                                   preprocessing_seconds=preprocessing_seconds, prediction_seconds=prediction_seconds,
                                   alignment_seconds=time.perf_counter() - record_start))
@@ -408,8 +493,17 @@ def run(args):
     weighting_start = time.perf_counter()
     weighting = write_weighted_quartets(args.output, taxa) if 'astraqw' in methods else None
     weighting_seconds = time.perf_counter() - weighting_start if weighting is not None else 0.0
+    excluded_taxa = sorted(name for name, tid in taxa.items() if tid not in retained_taxa)
+    if excluded_taxa and (sampling or args.rp_model or args.softmax_filter is not None):
+        print(f'Taxa absent from retained quartets: {excluded_taxa}', flush=True)
+        taxa = {name: tid for name, tid in taxa.items() if tid in retained_taxa}
     reconstruction = {method: reconstruct(method, args, taxa, environment) for method in methods}
-    summary = dict(family=args.family, seed=args.seed, threads=args.threads, qpc_version=qpc.__version__,
+    summary = dict(sequence_type=sequence_type, family='gtr' if dna else args.family, seed=args.seed,
+                   threads=args.threads, qpc_version=qpc.__version__, quartet_proportion=args.quartet_proportion,
+                   softmax_filter=args.softmax_filter, excluded_taxa=excluded_taxa,
+                   rp_model=str(args.rp_model.resolve()) if args.rp_model else None,
+                   rp_threshold=args.rp_threshold if args.rp_model else None,
+                   rp_discarded_quartets=sum(row['rp_discarded_quartets'] for row in summaries),
                    requested_substitution_model=args.substitution_model,
                    alignments=summaries, amalgamation_seconds=reconstruction,
                    total_seconds=time.perf_counter() - start, weighted=weighting is not None,
@@ -418,7 +512,8 @@ def run(args):
     with (args.output / 'running_times.tsv').open('w') as handle:
         writer = csv.writer(handle, delimiter='\t')
         writer.writerow(['stage', 'seconds'])
-        for key in ('detector_seconds', 'network_load_seconds', 'counter_seconds', 'preprocessing_seconds', 'prediction_seconds'):
+        for key in ('detector_seconds', 'network_load_seconds', 'counter_seconds', 'preprocessing_seconds',
+                    'rp_prediction_seconds', 'prediction_seconds'):
             writer.writerow([key, sum(row[key] for row in summaries)])
         writer.writerows((method, elapsed) for method, elapsed in reconstruction.items())
         writer.writerow(['weighting_seconds', weighting_seconds])

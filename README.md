@@ -2,8 +2,8 @@
   <img src="logo.jpg" alt="Logo" width="300"/>
 </p>
 
-PhyloAI (improved version of DeepNNPhylogeny) reconstructs phylogenetic trees from protein alignments using neural
-networks. The pipeline combines ModelDetector substitution-model selection,
+PhyloAI (improved version of DeepNNPhylogeny) reconstructs phylogenetic trees from protein or nucleotide alignments using neural
+networks. For proteins, the pipeline combines ModelDetector substitution-model selection,
 model-specific quartet prediction with PhyloAI, and quartet amalgamation with ASTRAL,
 QFM-FI, or ASTRAQ.
 
@@ -105,7 +105,7 @@ phyloai check
 
 | Command | Purpose |
 |---|---|
-| `phyloai run` | Reconstruct a species tree from protein alignments |
+| `phyloai run` | Reconstruct a species tree from protein or nucleotide alignments |
 | `phyloai download-models` | Download and verify the networks and ModelDetector |
 | `phyloai check` | Check the installation: packages, programs and models |
 | `phyloai simulate` | Simulate training data with PolyMoSim using a built-in model or `--custom-model FILE` |
@@ -117,7 +117,7 @@ phyloai check
 
 ## Run the workflow
 
-Provide an aligned protein FASTA file containing at least four sequences.
+Provide an aligned protein or nucleotide FASTA file containing at least four sequences.
 Use `--format` for another supported alignment format.
 
 ### Quick start
@@ -131,6 +131,22 @@ phyloai run --alignment proteins.fasta --output results
 This uses ModelDetector, the installed Fisher models, unweighted ASTRAQ, and
 one CPU thread. Replace `proteins.fasta` with your alignment; `results` must
 be a new output directory. The final tree is saved as `results/astraq.tre`.
+
+### Nucleotide alignments and quartet filtering
+
+PhyloAI detects nucleotide alignments automatically and uses PhyloAI-GTR without ModelDetector.
+All alignments in a directory must have the same datatype.
+
+```bash
+phyloai run --alignment dna.fasta --output results_dna
+```
+
+By default, the runner processes all quartets in batches of 1,000. Use `--quartet-proportion 0.05`
+to sample 5% before counting patterns. For DNA, `--rp-model PATH` accepts a downloaded
+`PhyloAI-RP-GTR.keras` or `PhyloAI-RP-CW-GTR.keras` file. Only quartets scoring at least
+`--rp-threshold` (default 0.5) proceed to PhyloAI-GTR. For either datatype, `--softmax-filter`
+discards predictions whose highest topology probability falls below the specified value. Both filters are optional.
+Taxa absent from all retained quartets are reported in `run_summary.json`.
 
 ### Concatenated alignment
 
