@@ -1,4 +1,4 @@
-"""Reconstruct a tree from protein or nucleotide alignments. DNA uses PhyloAI-GTR without ModelDetector.
+"""Reconstruct a tree from protein or nucleotide alignments. DNA defaults to PhyloAI-GTR without ModelDetector.
 
 Examples (after `phyloai download-models`):
   phyloai run --alignment proteins.fasta --family fisher --method astraq --output results
@@ -50,7 +50,7 @@ def arguments(argv=None, prog=None):
     p.add_argument('--alignment', type=Path, required=True, help='One MSA or directory of per-gene MSAs')
     p.add_argument('--format', default='fasta', choices=['fasta', 'phylip', 'phylip-relaxed', 'clustal', 'nexus'])
     p.add_argument('--models', type=Path, default=paths.models_dir(),
-                   help='Directory with the networks (default: %(default)s)')
+                   help='Model collection or a DNA topology network (SavedModel directory or .keras file; default: %(default)s)')
     p.add_argument('--detector', type=Path, default=paths.detector_path(),
                    help='ModelDetector weights (default: %(default)s)')
     p.add_argument('--substitution-model', choices=(*DETECTOR_LABELS, 'DCMut', 'JTTDCMut'),
@@ -338,9 +338,10 @@ def run(args):
     print(f'Detected sequence type: {sequence_type}', flush=True)
     dna = sequence_type == 'DNA'
     if dna and (args.substitution_model is not None or args.family != 'fisher'):
-        raise ValueError('DNA uses PhyloAI-GTR directly; omit --substitution-model and --family')
+        raise ValueError('For DNA, use --models to select a network and omit --substitution-model and --family')
     if dna and getattr(qpc, 'DNA_PATTERN_ORDER', 'ACGT') != 'ACGT':
         raise ValueError('QPC must use ACGT pattern order for DNA')
+    custom_dna = dna and (args.models.is_file() or (args.models / 'saved_model.pb').is_file())
     if args.rp_model and not dna:
         raise ValueError('--rp-model requires nucleotide alignments')
     if not dna and args.substitution_model is None and not args.detector.is_file():
@@ -359,10 +360,10 @@ def run(args):
             record_start = time.perf_counter()
             names, sequences = read_alignment(path, args.format)
             if detector is None:
-                substitution = 'GTR' if dna else args.substitution_model
+                substitution = 'GTR' if dna and not custom_dna else args.substitution_model
                 scores = None
                 detector_seconds = 0.0
-                selection_source = 'fixed' if dna else 'user'
+                selection_source = 'fixed' if dna and not custom_dna else 'user'
             else:
                 selected_start = time.perf_counter()
                 scores = np.asarray(detector(detector_features(sequences, args.seed + index), training=False))[0]
@@ -373,11 +374,12 @@ def run(args):
                 selection_source = 'ModelDetector'
             if dna:
                 sequences = [seq.replace('U', 'T') for seq in sequences]
-                folder = args.models
-                spec = ModelSpec('PhyloAI-GTR', 'PhyloAI-GTR', length_input='separate')
+                model = args.models if custom_dna else args.models / 'PhyloAI-GTR'
+                folder = model.parent
+                spec = ModelSpec(model.name, model.name, length_input='separate')
             else:
                 folder, spec = model_files(args.models, substitution, args.family)
-            print(f'{path.name}: {selection_source}={substitution}; network={spec.name}', flush=True)
+            print(f'{path.name}: {selection_source}={substitution or spec.name}; network={spec.name}', flush=True)
             network_start = time.perf_counter()
             network = load_network(folder / spec.model)
             load_seconds = time.perf_counter() - network_start
@@ -498,7 +500,8 @@ def run(args):
         print(f'Taxa absent from retained quartets: {excluded_taxa}', flush=True)
         taxa = {name: tid for name, tid in taxa.items() if tid in retained_taxa}
     reconstruction = {method: reconstruct(method, args, taxa, environment) for method in methods}
-    summary = dict(sequence_type=sequence_type, family='gtr' if dna else args.family, seed=args.seed,
+    family = 'custom' if custom_dna else 'gtr' if dna else args.family
+    summary = dict(sequence_type=sequence_type, family=family, seed=args.seed,
                    threads=args.threads, qpc_version=qpc.__version__, quartet_proportion=args.quartet_proportion,
                    softmax_filter=args.softmax_filter, excluded_taxa=excluded_taxa,
                    rp_model=str(args.rp_model.resolve()) if args.rp_model else None,

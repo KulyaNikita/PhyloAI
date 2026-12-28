@@ -134,17 +134,22 @@ be a new output directory. The final tree is saved as `results/astraq.tre`.
 
 ### Nucleotide alignments and quartet filtering
 
-PhyloAI detects nucleotide alignments automatically and uses PhyloAI-GTR without ModelDetector.
+PhyloAI detects nucleotide alignments automatically and defaults to PhyloAI-GTR without ModelDetector.
 All alignments in a directory must have the same datatype.
 
 ```bash
 phyloai run --alignment dna.fasta --output results_dna
 ```
 
+For a custom DNA topology network, use `--models /path/to/network.keras` or point `--models`
+to a TensorFlow SavedModel directory. The network must accept 256 site-pattern frequencies
+in ACGT order and a separate raw effective length, and return three topology probabilities
+(AB|CD, AC|BD, AD|BC). The `--family` option applies only to proteins.
+
 By default, the runner processes all quartets in batches of 1,000. Use `--quartet-proportion 0.05`
 to sample 5% before counting patterns. For DNA, `--rp-model PATH` accepts a downloaded
 `PhyloAI-RP-GTR.keras` or `PhyloAI-RP-CW-GTR.keras` file. Only quartets scoring at least
-`--rp-threshold` (default 0.5) proceed to PhyloAI-GTR. For either datatype, `--softmax-filter`
+`--rp-threshold` (default 0.5) proceed to topology prediction. For either datatype, `--softmax-filter`
 discards predictions whose highest topology probability falls below the specified value. Both filters are optional.
 Taxa absent from all retained quartets are reported in `run_summary.json`.
 

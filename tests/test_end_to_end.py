@@ -53,3 +53,24 @@ def test_run_nucleotide(tmp_path):
     gene = summary["alignments"][0]
     assert gene["network"] == "PhyloAI-GTR" and gene["length_transform"] == "raw"
     assert gene["sampled_quartets"] == gene["quartets"] == 35
+
+
+@pytest.mark.skipif(shutil.which("ASTRAQ") is None, reason="ASTRAQ not installed")
+def test_custom_dna_network(tmp_path):
+    tf = pytest.importorskip("tensorflow")
+    patterns = tf.keras.Input(shape=(256,))
+    length = tf.keras.Input(shape=(1,))
+    features = tf.keras.layers.Concatenate()([patterns, length])
+    output = tf.keras.layers.Dense(3, activation="softmax")(features)
+    model = tmp_path / "custom.keras"
+    tf.keras.Model([patterns, length], output).save(model)
+    alignment = tmp_path / "gene.fna"
+    alignment.write_text("".join(f">taxon{i}\nACGT{base}\n" for i, base in enumerate("ACGTAC")))
+    results = tmp_path / "results"
+    subprocess.run([sys.executable, "-m", "phyloai", "run", "--alignment", str(alignment),
+                    "--models", str(model), "--output", str(results)], check=True)
+    summary = json.loads((results / "run_summary.json").read_text())
+    assert summary["family"] == "custom"
+    gene = summary["alignments"][0]
+    assert gene["network"] == model.name and gene["substitution_model"] is None
+    assert gene["quartets"] == 15
