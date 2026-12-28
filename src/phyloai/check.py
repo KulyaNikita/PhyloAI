@@ -91,6 +91,9 @@ def main(argv=None, prog=None):
         report(path is not None, command, detail)
 
     if not args.no_models:
+        from phyloai.models import DETECTOR_SHA256, FAMILIES, digest, manifest_file
+
+        prior_problems = len(problems)
         models, detector = paths.models_dir(), paths.detector_path()
         print(f"\nModels (data folder {paths.data_dir()}; set PHYLOAI_DATA to change it):")
         fisher = len(list(models.glob("PhyloAI-Fisher-*/saved_model.pb")))
@@ -98,12 +101,27 @@ def main(argv=None, prog=None):
         report(fisher == FISHER_NETWORKS, "Fisher networks", f"{fisher}/{FISHER_NETWORKS} in {models}")
         report(six_state == SIX_STATE_NETWORKS, "6-state-LA networks", f"{six_state}/{SIX_STATE_NETWORKS} in {models}")
         if detector.is_file():
-            from phyloai.models import DETECTOR_SHA256
             verified = hashlib.sha256(detector.read_bytes()).hexdigest() == DETECTOR_SHA256
             report(verified, "ModelDetector", f"{detector}" + ("" if verified else " (checksum differs)"))
         else:
             report(False, "ModelDetector", f"{detector} not found")
-        if fisher != FISHER_NETWORKS or six_state != SIX_STATE_NETWORKS or not detector.is_file():
+        _, _, filename, checksum, _ = FAMILIES["nucleotide"]
+        manifest = manifest_file(filename)
+        if not manifest.is_file() or digest(manifest) != checksum:
+            report(False, "Nucleotide manifest", "Missing or invalid checksum manifest. Reinstall PhyloAI.")
+        else:
+            issues = {}
+            for line in manifest.read_text().splitlines():
+                expected, name = line.split(maxsplit=1)
+                path = models / name
+                errors = issues.setdefault(name.split("/")[0], [])
+                if not path.is_file():
+                    errors.append(f"{name} not found")
+                elif digest(path) != expected:
+                    errors.append(f"{name} checksum differs")
+            for name, errors in issues.items():
+                report(not errors, name.removesuffix(".keras"), ", ".join(errors) or str(models / name))
+        if len(problems) > prior_problems:
             print("  Download the models with: phyloai download-models")
 
     if problems:
