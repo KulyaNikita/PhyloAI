@@ -343,6 +343,8 @@ def run(args):
     types = set()
     for path in paths:
         names, sequences = read_alignment(path, args.format)
+        if args.quartet_proportion < 1 and len(names) > 65536:
+            raise ValueError(f'{path}: QPC quartet indices support at most 65536 sequences')
         types.add(detect_sequence_type(sequences, path))
         for name in names:
             if name not in taxa:
@@ -413,16 +415,16 @@ def run(args):
             gene.mkdir()
             normalized = gene / 'alignment.fasta'
             normalized.write_text(''.join(f'>{taxa[name]}\n{sequence}\n' for name, sequence in zip(names, sequences)))
+            options = dict(skip_proportion=1 - args.quartet_proportion, seed=args.seed) if sampling else {}
             total = math.comb(len(names), 4)
             if sampling:
                 # Match QPC's rounding for full sampling batches and the final batch.
-                draw = math.floor(args.batch_size / args.quartet_proportion + 0.5)
+                draw = math.floor(args.batch_size / (1.0 - options["skip_proportion"]) + 0.5)
                 batches, remainder = divmod(total, draw)
                 total = batches * args.batch_size + math.floor(remainder * args.batch_size / draw + 0.5)
             genes = len(paths) if args.alignment.is_dir() else None
             next_progress = 0.0
             counter_start = time.perf_counter()
-            options = dict(skip_proportion=1 - args.quartet_proportion, seed=args.seed) if sampling else {}
             counter = qpc.QuartetPatternCounter(str(normalized), 'D' if dna else 'P', args.threads, 0, **options)
             counter_seconds = time.perf_counter() - counter_start
             frequency = np.empty((args.batch_size, 256 if dna else 160000), np.float32)
@@ -491,10 +493,10 @@ def run(args):
                         qmc.write(f'{a},{b}|{c},{d}\n')
                         writer.writerow([*(names[i] for i in local), int(lengths[row]), topology, *map(float, probability)])
                         written += 1
+            if counted != total:
+                raise ValueError(f'QPC returned {counted} quartets; expected {total}')
             if counted:
-                show_progress(counted, counted, index + 1, genes, finish=True)
-            if not sampling and counted != math.comb(len(names), 4):
-                raise ValueError(f'QPC returned {counted} quartets; expected {math.comb(len(names), 4)}')
+                show_progress(counted, total, index + 1, genes, finish=True)
             if not written:
                 if not counted:
                     raise ValueError(f'{path}: --quartet-proportion selects zero quartets; increase it')
