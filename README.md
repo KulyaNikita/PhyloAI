@@ -201,8 +201,9 @@ Each network must retain its matching metadata and, for Fisher, its selector. Av
 6-state-LA models cover Dayhoff, JTT (SR-6), and WAG (KGB-6).
 
 Outputs include final trees (`astraq.tre`, `astraqw.tre`, `astral.tre`, and/or
-`qfm.tre`), quartet predictions, logs, `run_summary.json`, and
-`running_times.tsv`. Existing output directories are not overwritten.
+`qfm.tre`), quartet predictions, logs, `filter_stats.txt` for per-alignment
+filter counts, `run_summary.json`, and `running_times.tsv`. Existing output directories
+are not overwritten.
 
 ```bash
 phyloai run --help
