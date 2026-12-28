@@ -115,7 +115,7 @@ brlen_configs = {
 }
 
 
-DNA_MODELS = ['JC', 'K2P', 'F81', 'F84', 'HKY', 'GTR']
+DNA_MODELS = ['JC', 'K2P', 'F81', 'HKY', 'GTR']
 AA_MODELS = ['JTT', 'LG', 'WAG_OLD', 'WAG_STAR', 'WAG', 'DAY']
 
 
@@ -197,8 +197,8 @@ def make_model_file(file_name, model, alpha, pinv, tstv, bf1, bf2,
                     ac, ag, at, cg, ct, gt, modelname):
     with open(file_name, "w") as f:
         f.write(f"begin model\nname: {modelname}\nmodeltype: {model}\nshape: {alpha}\npinv: {pinv}\n")
-        if model in ["K2P", "HKY", "F84"]: f.write(f"tstv: {tstv}\n")
-        if model in ["F81", "HKY", "F84", "GTR"]: f.write(f"basefreq: {bf1} {bf2} {bf1} {bf2}\n")
+        if model in ["K2P", "HKY"]: f.write(f"tstv: {tstv}\n")
+        if model in ["F81", "HKY", "GTR"]: f.write(f"basefreq: {bf1} {bf2} {bf1} {bf2}\n")
         if model == "GTR": f.write(f"rrates: {ac} {ag} {at} {cg} {ct} {gt}\n")
         f.write("end model\n")
 
