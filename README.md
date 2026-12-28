@@ -99,21 +99,28 @@ Run the tests with `pytest`.
 
 PhyloAI also installs with pip (`pip install .`), but QPC and the external programs are only available from conda.
 
-### Upgrading from PhyloAI 1.0.0
+### Upgrading from PhyloAI 1.1.1 to 1.2.0
 
-The scripts `run_phyloai.py`, `simulate_training_data.py`, `train_phyloai.py`,
-`download_protein_models.py` and `recode_aa_frequencies_6state.py`
-still work and call the new `phyloai` commands. They will be removed in a later release.
-`run_phyloai.py` still uses `PhyloAI-Fisher-Kaggle/` and `ModelDetector.h5` in the source folder if
-they are there. To use those models with `phyloai run`, move them into the data folder:
+PhyloAI 1.2.0 automatically detects nucleotide alignments and uses PhyloAI-GTR
+without model selection. You can filter nucleotide quartets with PhyloAI-RP
+before prediction. Both workflows support quartet subsampling, softmax filtering,
+progress bars and per-alignment filtering statistics.
+
+You can also simulate nucleotide alignments, train and benchmark nucleotide
+topology networks, and train quartet filters with `phyloai train-rp`.
+
+After installing 1.2.0, download the three new nucleotide networks and verify
+the installation. PhyloAI reuses previously downloaded models that pass verification.
 
 ```bash
-mkdir -p ~/.local/share/phyloai
-mv PhyloAI-Fisher-Kaggle ~/.local/share/phyloai/models
-mv ModelDetector.h5 ~/.local/share/phyloai/
 phyloai download-models
 phyloai check
 ```
+
+Version 1.2.0 removes the five deprecated Python scripts. Use the corresponding
+`phyloai` commands below. If you keep models in the source folder, pass their
+paths to `phyloai run` with `--models` and `--detector`. For downloads, replace
+the old `--output` option with `phyloai download-models --models DIR`.
 
 ## Commands
 
