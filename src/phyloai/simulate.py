@@ -1,9 +1,9 @@
-"""Simulate protein quartet training data with PolyMoSim (`phyloai simulate`).
+"""Simulate protein or nucleotide quartet training data with PolyMoSim (`phyloai simulate`).
 
 The scheme contains '<alignment length> <replicates per topology/branch regime>'.
 All scheme entries are simulated in one run, without sharding. Alternatively,
 use --alignment-length and --replicates for fixed-length data. Outputs include
-full pattern frequencies, labels, and raw lengths for `phyloai train`.
+full pattern frequencies, topology labels, and raw lengths.
 """
 
 import argparse
@@ -24,6 +24,7 @@ AA_MODELS = [
     "Qpfam", "Qmammal", "Qinsect", "Qbird", "Qlg", "Qyeast", "VT",
     "PMB", "JTTDCMut", "DCMut", "Blosum62",
 ]
+DNA_MODELS = ["JC", "K2P", "F81", "HKY", "GTR"]
 
 
 def parse_length_scheme(filename):
@@ -165,18 +166,18 @@ def output_filenames(model, scheme_file, alignment_length=None, replicates=None)
 def build_parser(prog=None):
     parser = argparse.ArgumentParser(
         prog=prog,
-        description="Generate length-aware amino-acid simulations for quartet topology training."
+        description="Generate length-aware protein or nucleotide simulations for quartet topology training."
     )
-    parser.add_argument("-sequence_type", choices=["AA"], default="AA")
+    parser.add_argument("-sequence_type", choices=["AA", "DNA"], default="AA")
     model = parser.add_mutually_exclusive_group(required=True)
-    model.add_argument("-substitution_model", choices=AA_MODELS)
+    model.add_argument("-substitution_model", choices=AA_MODELS + DNA_MODELS)
     model.add_argument("--custom-model", "-custom_model", dest="custom_model",
                        help="File containing custom amino-acid exchangeabilities and frequencies")
     source = parser.add_mutually_exclusive_group(required=True)
     source.add_argument("--training-scheme", "-length_dependence", dest="length_dependence",
                         help="Simulate every '<length> <replicates>' row; counts are per topology and branch regime")
     source.add_argument("--alignment-length", type=int,
-                        help="Fixed alignment length in amino-acid sites (e.g. 1000000)")
+                        help="Fixed alignment length in sites (e.g. 1000000)")
     parser.add_argument("--replicates", type=int,
                         help="Fixed-length replicates per topology and branch regime; total = 6 times this count")
     parser.add_argument("-processes", type=int, default=1)
@@ -201,7 +202,12 @@ def run(args):
             raise ValueError('Fixed-length simulation requires positive --alignment-length and --replicates')
         scheme = [(args.alignment_length, args.replicates)]
     custom_matrix = getattr(args, "custom_model", None)
+    dna = args.sequence_type == "DNA"
+    if custom_matrix is None and args.substitution_model not in (DNA_MODELS if dna else AA_MODELS):
+        raise ValueError(f"{args.substitution_model} is incompatible with -sequence_type {args.sequence_type}")
     if custom_matrix is not None:
+        if dna:
+            raise ValueError("--custom-model requires -sequence_type AA")
         custom_matrix = str(Path(custom_matrix).resolve())
         parse_custom_aa_matrix(custom_matrix)
     total_scheme_replicates = sum(replicates for _, replicates in scheme)
@@ -223,7 +229,8 @@ def run(args):
         if path.exists():
             raise FileExistsError(f'Output or incomplete output already exists: {path}')
     total_rows = 6 * replicates_per_regime
-    shapes = [(total_rows, 160000), (total_rows, 1), (total_rows, 1)]
+    pattern_columns = 256 if dna else 160000
+    shapes = [(total_rows, pattern_columns), (total_rows, 1), (total_rows, 1)]
     dtypes = [np.float32, np.int64, np.float32]
     for path, shape, dtype in zip(partials, shapes, dtypes):
         array = np.lib.format.open_memmap(path, mode='w+', dtype=dtype, shape=shape)
@@ -248,7 +255,7 @@ def run(args):
                         for index in range(start, stop)
                     ]
                     block = np.asarray(pool.map(simulate_one, tasks), dtype=np.float32)
-                    if block.shape != (stop - start, 160000) or not np.isfinite(block).all():
+                    if block.shape != (stop - start, pattern_columns) or not np.isfinite(block).all():
                         raise ValueError('PolyMoSim returned invalid site-pattern frequencies')
                     offset = group * replicates_per_regime + regime_rows_written + start
                     rows = slice(offset, offset + len(block))

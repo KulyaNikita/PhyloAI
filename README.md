@@ -227,8 +227,12 @@ batches (`--batch-size`, default 1,000), producing frequency, label and raw-leng
 NumPy files. 
 See the [simulation details](docs/training-and-benchmarking.md#training-data).
 
-Use `phyloai train` with matching NumPy frequency and topology-label arrays.
-The simulator saves 160,000 frequency columns in `ACDEFGHIKLMNPQRSTVWY`
+For nucleotide simulations, add `-sequence_type DNA` and select `JC`, `K2P`, `F81`, `HKY` or `GTR`.
+For example, `phyloai simulate -sequence_type DNA -substitution_model GTR --alignment-length 500 --replicates 10`
+produces 60 rows with 256 frequency columns in `ACGT` Cartesian-product order.
+
+Use `phyloai train` with matching protein frequency and topology-label arrays.
+For proteins, the simulator saves 160,000 frequency columns in `ACDEFGHIKLMNPQRSTVWY`
 Cartesian-product order; raw lengths are stored in a separate file.
 Fisher and six-state-LA require this separate file through `--length-data`.
 Labels are 0 = AB|CD, 1 = AC|BD, and 2 = AD|BC. Multiple matching files may be
