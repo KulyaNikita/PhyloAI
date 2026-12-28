@@ -2,7 +2,7 @@
 
 This guide covers training-data preparation, simulation settings and resource
 requirements, model training, reuse of transformed arrays, and benchmarking
-on simulated protein alignments. Installation and tree reconstruction are
+on simulated protein or nucleotide alignments. Installation and tree reconstruction are
 covered in the main README. [Main README](../README.md)
 
 Run the examples from the repository root after activating the PhyloAI environment.
@@ -193,6 +193,22 @@ phyloai train \
 Six-state recoding is not repeated, and no Fisher selector is required.
 When transformed arrays are supplied, the trainer uses them directly without
 creating another copy. Supply raw, untransformed lengths as before.
+
+## Benchmarking on simulated nucleotide alignments
+
+Choosing `JC`, `K2P`, `F81`, `HKY` or `GTR` with `--substitution-model` selects DNA mode.
+All five simulations use +I+G and default to PhyloAI-GTR for topology prediction.
+The network receives 256 site-pattern frequencies and the raw effective quartet length.
+To evaluate a custom topology network, point `--models` to its SavedModel directory or `.keras` file.
+
+This example simulates 100 HKY alignments per topology (300 total). Remove
+`--skip-iqtree` to compare against IQ-TREE under HKY+I+G.
+
+```bash
+phyloai test-datasets --models ~/.local/share/phyloai/models \
+  --substitution-model HKY --alignment-length 1000 --replicates 100 \
+  --bootstrap-replicates 0 --skip-iqtree
+```
 
 ## Benchmarking on simulated protein alignments
 

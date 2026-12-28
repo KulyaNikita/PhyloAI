@@ -107,3 +107,21 @@ def test_train_rp(tmp_path):
                     "--output_dir", str(unweighted)], check=True)
     for folder in (weighted, unweighted):
         assert (folder / "PhyloAI-RP-GTR.keras").stat().st_size > 0
+
+
+@pytest.mark.skipif(shutil.which("PolyMoSim") is None, reason="PolyMoSim not installed")
+@pytest.mark.parametrize("model", ["JC", "K2P", "F81", "HKY", "GTR"])
+def test_nucleotide_benchmark(tmp_path, model):
+    if not (paths.models_dir() / "PhyloAI-GTR/saved_model.pb").is_file():
+        pytest.skip("Nucleotide network not downloaded")
+    pytest.importorskip("tensorflow")
+    from phyloai import benchmark
+
+    output = benchmark.run(benchmark.parse_args([
+        "--models", str(paths.models_dir()), "--substitution-model", model,
+        "--replicates", "1", "--bootstrap-replicates", "2", "--skip-iqtree",
+        "--save-features", "--output-root", str(tmp_path),
+    ]))
+    assert np.load(output / "site_pattern_frequencies.npy").shape == (3, 256)
+    assert np.load(output / "bootstrap_site_pattern_frequencies.npy").shape == (6, 256)
+    assert "PhyloAI-GTR" in (output / "summary.csv").read_text()

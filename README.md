@@ -112,7 +112,7 @@ phyloai check
 | `phyloai train` | Train protein or nucleotide topology networks |
 | `phyloai train-rp` | Train a nucleotide quartet reconstructibility predictor |
 | `phyloai recode-6state` | Collapse 20-state frequencies into a six-state recoding |
-| `phyloai test-datasets` | Simulate test alignments and evaluate networks (and IQ-TREE) |
+| `phyloai test-datasets` | Simulate protein or nucleotide alignments and evaluate topology networks and IQ-TREE |
 
 `phyloai <command> --help` shows the options of each command.
 

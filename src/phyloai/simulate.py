@@ -88,6 +88,16 @@ def make_custom_aa_model_file(filename, matrix_filename, shape, pinv, model_name
         model_file.write("end model\n")
 
 
+def substitution_parameters(rng):
+    tstv = rng.uniform(1.0, 3.0)
+    basefreq_1 = rng.gauss(0.5, 0.03) / 2
+    while not 0.2 <= basefreq_1 <= 0.3:
+        basefreq_1 = rng.gauss(0.5, 0.03) / 2
+    basefreq_2 = (1 - 2 * basefreq_1) / 2
+    rates = [rng.uniform(0.1, 1.0) for _ in range(6)]
+    return tstv, basefreq_1, basefreq_2, *rates
+
+
 def simulate_one(task):
     (
         topology,
@@ -116,18 +126,12 @@ def simulate_one(task):
     r4 = rng.uniform(0.02, 0.5)
     r5 = rng.uniform(0.02, 0.5)
     r6 = r3
-    tstv = rng.uniform(1.0, 3.0)
-    basefreq_1 = rng.gauss(0.5, 0.03) / 2
-    while not 0.2 <= basefreq_1 <= 0.3:
-        basefreq_1 = rng.gauss(0.5, 0.03) / 2
-    basefreq_2 = (1 - 2 * basefreq_1) / 2
-    rates = [rng.uniform(0.1, 1.0) for _ in range(6)]
 
     try:
         if custom_matrix is None:
             msf.make_model_file(
-                str(model_filename), substitution_model, shape, pinv, tstv,
-                float(basefreq_1), float(basefreq_2), *rates, model_name,
+                str(model_filename), substitution_model, shape, pinv,
+                *substitution_parameters(rng), model_name,
             )
         else:
             make_custom_aa_model_file(
