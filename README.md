@@ -139,7 +139,7 @@ PhyloAI detects nucleotide alignments automatically and defaults to PhyloAI-GTR 
 All alignments in a directory must have the same datatype.
 
 ```bash
-phyloai run --alignment dna.fasta --output results_dna
+phyloai run --alignment nucleotide.fasta --output results_dna
 ```
 
 For a custom DNA topology network, use `--models /path/to/network.keras` or point `--models`
