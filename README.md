@@ -110,6 +110,7 @@ phyloai check
 | `phyloai check` | Check the installation: packages, programs and models |
 | `phyloai simulate` | Simulate training data with PolyMoSim using a built-in model or `--custom-model FILE` |
 | `phyloai train` | Train protein or nucleotide topology networks |
+| `phyloai train-rp` | Train a nucleotide quartet reconstructibility predictor |
 | `phyloai recode-6state` | Collapse 20-state frequencies into a six-state recoding |
 | `phyloai test-datasets` | Simulate test alignments and evaluate networks (and IQ-TREE) |
 
@@ -284,6 +285,28 @@ for simulation details, training-data preparation, and simulated-data benchmarki
 ```bash
 phyloai train --help
 ```
+
+### Train a nucleotide reconstructibility predictor
+
+`phyloai train-rp` uses PolyMoSim to simulate quartets and the downloaded PhyloAI-GTR
+network to label each resolved quartet prediction as correct or incorrect.
+
+```bash
+phyloai train-rp -sequence_type DNA --model GTR --topology all --brlen_mode all \
+  --replicates 100 --seqlen 500 --processes 2 --output_dir rp_training
+```
+
+Counts apply per topology and branch-length scenario. Star trees are excluded from training.
+Use `--training-scheme FILE` in place of `--replicates` and `--seqlen` for multiple lengths.
+Class weighting is enabled by default. To train without it using the same data, run
+
+```bash
+phyloai train-rp -sequence_type DNA --model GTR --no-class-weights \
+  --training-data rp_training/trainFrequency.npy --length-data rp_training/trainLength.npy \
+  --correctness-data rp_training/trainCorrectness.npy --output_dir rp_unweighted
+```
+
+Each output directory contains a `PhyloAI-RP-GTR.keras` network for `phyloai run --rp-model`.
 
 ## Credits and citation
 

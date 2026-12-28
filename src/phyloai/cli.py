@@ -22,6 +22,8 @@ COMMANDS = {
                  "Simulate training data with PolyMoSim"),
     "train": ("phyloai.train", "main",
               "Train protein or nucleotide topology networks"),
+    "train-rp": ("phyloai.train_rp", "main",
+                 "Train a nucleotide quartet reconstructibility predictor"),
     "recode-6state": ("phyloai.recode", "main",
                       "Collapse 20-state site pattern frequencies into a six-state recoding"),
     "test-datasets": ("phyloai.benchmark", "main",
