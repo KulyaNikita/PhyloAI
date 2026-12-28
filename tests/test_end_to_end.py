@@ -105,8 +105,8 @@ def test_train_rp(tmp_path):
                     "--length-data", str(weighted / "trainLength.npy"),
                     "--correctness-data", str(weighted / "trainCorrectness.npy"),
                     "--output_dir", str(unweighted)], check=True)
-    for folder in (weighted, unweighted):
-        assert (folder / "PhyloAI-RP-GTR.keras").stat().st_size > 0
+    assert (weighted / "PhyloAI-RP-CW-GTR.keras").stat().st_size > 0
+    assert (unweighted / "PhyloAI-RP-GTR.keras").stat().st_size > 0
 
 
 @pytest.mark.skipif(shutil.which("PolyMoSim") is None, reason="PolyMoSim not installed")

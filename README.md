@@ -321,7 +321,8 @@ phyloai train-rp -sequence_type DNA --model GTR --no-class-weights \
   --correctness-data rp_training/trainCorrectness.npy --output_dir rp_unweighted
 ```
 
-Each output directory contains a `PhyloAI-RP-GTR.keras` network for `phyloai run --rp-model`.
+The examples save `PhyloAI-RP-CW-GTR.keras` with class weighting (default) and
+`PhyloAI-RP-GTR.keras` with `--no-class-weights`. Use either file with `phyloai run --rp-model`.
 
 ## Credits and citation
 

@@ -342,7 +342,8 @@ def train_model2(model2, data_dir, model_name, batch_size=64, epochs=50, patienc
     model2.fit([X_freq[train], X_length[train]], y[train], epochs=epochs, batch_size=batch_size,
                validation_data=([X_freq[validation], X_length[validation]], y[validation]),
                class_weight=class_weights, callbacks=[early_stopping], shuffle=True)
-    model2.save(output_dir / f"PhyloAI-RP-{model_name}.keras")
+    prefix = "PhyloAI-RP-CW" if use_class_weights else "PhyloAI-RP"
+    model2.save(output_dir / f"{prefix}-{model_name}.keras")
     print(" PhyloAI-RP trained and saved.")
 
 
