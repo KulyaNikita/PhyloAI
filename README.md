@@ -2,19 +2,32 @@
   <img src="logo.jpg" alt="Logo" width="300"/>
 </p>
 
-PhyloAI (improved version of DeepNNPhylogeny) reconstructs phylogenetic trees from protein or nucleotide alignments using neural
-networks. For proteins, the pipeline combines ModelDetector substitution-model selection,
-model-specific quartet prediction with PhyloAI, and quartet amalgamation with ASTRAL,
-QFM-FI, or ASTRAQ.
+PhyloAI, an improved version of DeepNNPhylogeny, uses neural networks to reconstruct
+phylogenetic trees from protein or nucleotide alignments.
 
 ## How does PhyloAI work?
 
-![PhyloAI: phylogenetic tree reconstruction workflow](phyloai_workflow.png)
+Both workflows use Quartet Pattern Counter (QPC) to calculate site-pattern frequencies
+and effective alignment lengths for each quartet. ASTRAL, QFM-FI, or ASTRAQ then
+combines the predicted quartet topologies into a species tree.
 
-PhyloAI-Fisher uses 10,000 Fisher-selected site-pattern frequencies and alignment
-length to predict quartet topologies. These quartets are combined into a larger
-tree. Site patterns and effective quartet lengths are extracted with Quartet Pattern Counter (QPC);
-This workflow also supports the usage of six-state recoded models.
+### Protein workflow
+
+![Protein workflow with ModelDetector and PhyloAI-Fisher](phyloai_workflow.png)
+
+By default, ModelDetector selects a substitution model for each alignment.
+The corresponding PhyloAI-Fisher network predicts quartet topologies from 10,000
+Fisher-selected site-pattern frequencies and the effective quartet length.
+PhyloAI also supports six-state recoded protein models.
+
+### Nucleotide workflow
+
+![Nucleotide workflow with optional PhyloAI-RP filtering before PhyloAI-GTR prediction](phyloai_nucleotide_workflow.png)
+
+PhyloAI-GTR predicts quartet topologies from 256 nucleotide site-pattern frequencies
+and the effective quartet length, skipping substitution model selection.
+Optional PhyloAI-RP filtering removes quartets predicted to be unreliable before
+they reach PhyloAI-GTR.
 
 ## Why use PhyloAI?
 
