@@ -46,12 +46,14 @@ jobs:
           channel-priority: strict
 
       - name: Install phyloai from bioconda
+        id: install
         run: |
           conda install -y "phyloai${VERSION:+=$VERSION}"
           conda list | grep -E '^(phyloai|python|tensorflow|tf-keras|quartet-pattern-counter|astraq|astral-tree|qfm-fi|polymosim|openjdk) '
           test "$(conda list --json phyloai | python -c 'import json,sys; print(json.load(sys.stdin)[0]["channel"])')" = bioconda
           phyloai --version
           phyloai check --no-models
+          python -c 'from packaging.version import Version; from phyloai import __version__; print("dna=" + str(Version(__version__) >= Version("1.2")).lower())' >> "$GITHUB_OUTPUT"
 
       - name: Cache the models
         uses: actions/cache@v4
@@ -70,13 +72,8 @@ jobs:
           cat "$RUNNER_TEMP/results/astraq.tre"
 
       - name: Run nucleotide predictions with and without RP filtering
+        if: steps.install.outputs.dna == 'true'
         run: |
-          # Older Bioconda releases only support proteins.
-          legacy=$(python -c 'from packaging.version import Version; from phyloai import __version__; print(Version(__version__) < Version("1.2"))')
-          if [[ "$legacy" == True ]]; then
-            echo "Skipping nucleotide runs for PhyloAI before 1.2"
-            exit 0
-          fi
           phyloai run --alignment nucleotide.fasta --output "$RUNNER_TEMP/results_dna"
           test -s "$RUNNER_TEMP/results_dna/astraq.tre"
           phyloai run --alignment nucleotide.fasta --rp-model "$PHYLOAI_DATA/models/PhyloAI-RP-CW-GTR.keras" \
