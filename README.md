@@ -169,8 +169,10 @@ in ACGT order and a separate raw effective length, and return three topology pro
 (AB|CD, AC|BD, AD|BC). The `--family` option applies only to proteins.
 
 By default, the runner processes all quartets in batches of 1,000. Use `--quartet-proportion 0.05`
-to sample 5% before counting patterns. For DNA, `--rp-model PATH` accepts a downloaded
-`PhyloAI-RP-GTR.keras` or `PhyloAI-RP-CW-GTR.keras` file. Only quartets scoring at least
+to sample 5% before counting patterns. For DNA, use `--rp-model RP-CW` for the
+class-weighted model or `--rp-model RP` for the unweighted model. PhyloAI locates
+the downloaded network automatically. For a custom model, use `--rp-model PATH`.
+Only quartets scoring at least
 `--rp-threshold` (default 0.5) proceed to topology prediction. For either datatype, `--softmax-filter`
 discards predictions whose highest topology probability falls below the specified value. Both filters are optional.
 Taxa absent from all retained quartets are reported in `run_summary.json`.

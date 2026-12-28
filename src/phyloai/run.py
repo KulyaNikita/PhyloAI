@@ -60,8 +60,8 @@ def arguments(argv=None, prog=None):
                    help='all runs ASTRAL, QFM-FI, ASTRAQ and ASTRAQw')
     p.add_argument('--softmax-filter', type=float,
                    help='Retain quartets with maximum topology probability at least this value (0 to 1)')
-    p.add_argument('--rp-model', type=Path,
-                   help='Optional PhyloAI-RP model for DNA')
+    p.add_argument('--rp-model', metavar='RP|RP-CW|PATH',
+                   help='DNA filter: RP (unweighted), RP-CW (class-weighted), or a custom model path')
     p.add_argument('--rp-threshold', type=float,
                    help='Minimum RP score to proceed to GTR prediction (0 to 1, default: 0.5)')
     p.add_argument('--output', type=Path, required=True, help='New output directory; existing directories are not overwritten')
@@ -74,6 +74,10 @@ def arguments(argv=None, prog=None):
     p.add_argument('--qfm', default='QFM-FI', help='Installed command or JAR')
     p.add_argument('--astraq', default='ASTRAQ', help='Installed executable')
     a = p.parse_args(argv)
+    if a.rp_model in ('RP', 'RP-CW'):
+        a.rp_model = paths.models_dir() / f'PhyloAI-{a.rp_model}-GTR.keras'
+    elif a.rp_model is not None:
+        a.rp_model = Path(a.rp_model)
     if a.batch_size < 1 or a.threads < 1:
         p.error('--batch-size and --threads must be positive')
     if a.softmax_filter is not None and not 0 <= a.softmax_filter <= 1:
