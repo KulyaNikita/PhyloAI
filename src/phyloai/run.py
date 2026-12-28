@@ -497,6 +497,13 @@ def run(args):
                 raise ValueError(f'QPC returned {counted} quartets; expected {total}')
             if counted:
                 show_progress(counted, total, index + 1, genes, finish=True)
+            stats = (f'Total quartets analysed: {counted:,}\n'
+                     f'Retained quartets: {written:,}\n'
+                     f'Unusable sites: {skipped:,}\n'
+                     f'Discarded by PhyloAI-RP: {rp_discarded:,}\n'
+                     f'Low softmax score: {low_softmax:,}\n')
+            print(f'{path.name}:\n{stats}', end='', flush=True)
+            (gene / 'filter_stats.txt').write_text(stats)
             if not written:
                 if not counted:
                     raise ValueError(f'{path}: --quartet-proportion selects zero quartets; increase it')
