@@ -7,7 +7,7 @@ phylogenetic trees from protein or nucleotide alignments.
 
 ## How does PhyloAI work?
 
-Both workflows use Quartet Pattern Counter (QPC) to calculate site-pattern frequencies
+PhyloAI uses Quartet Pattern Counter (QPC) to calculate site-pattern frequencies
 and effective alignment lengths for each quartet. ASTRAL, QFM-FI, or ASTRAQ then
 combines the predicted quartet topologies into a species tree.
 
@@ -70,7 +70,7 @@ By default, `phyloai download-models` downloads and verifies:
 - 15 Fisher and three six-state-LA [protein networks](https://www.kaggle.com/models/nikitakulya/phyloai-protein)
   from Kaggle (about 525 MB).
 - Three [nucleotide networks](https://www.kaggle.com/models/nikitakulya/phyloai-nucleotide-models)
-  from Kaggle (version 1, about 14 MB, CC BY-NC-SA 4.0): PhyloAI-GTR, PhyloAI-RP-GTR and PhyloAI-RP-CW-GTR.
+  from Kaggle (about 14 MB)
 - ModelDetector from Figshare.
 
 Each file is checked against its SHA-256 checksum. The models are stored outside the package in the PhyloAI data folder:
@@ -102,7 +102,7 @@ PhyloAI also installs with pip (`pip install .`), but QPC and the external progr
 ### Upgrading from PhyloAI 1.1.1 to 1.2.0
 
 PhyloAI 1.2.0 automatically detects nucleotide alignments and uses PhyloAI-GTR
-without model selection. You can filter nucleotide quartets with PhyloAI-RP
+without model selection. You can filter nucleotide quartets with PhyloAI-RP models
 before prediction. Both workflows support quartet subsampling, softmax filtering,
 progress bars and per-alignment filtering statistics.
 
@@ -119,8 +119,7 @@ phyloai check
 
 Version 1.2.0 removes the five deprecated Python scripts. Use the corresponding
 `phyloai` commands below. If you keep models in the source folder, pass their
-paths to `phyloai run` with `--models` and `--detector`. For downloads, replace
-the old `--output` option with `phyloai download-models --models DIR`.
+paths to `phyloai run` with `--models` and `--detector`.
 
 ## Commands
 
@@ -266,9 +265,7 @@ For proteins, the simulator saves 160,000 frequency columns in `ACDEFGHIKLMNPQRS
 Cartesian-product order; raw lengths are stored in a separate file.
 Fisher, six-state-LA and nucleotide models require this separate file through `--length-data`.
 Labels are 0 = AB|CD, 1 = AC|BD, and 2 = AD|BC. Multiple matching files may be
-supplied in the same order. Frequency arrays are memory-mapped and read in
-batches rather than loaded entirely into RAM.
-
+supplied in the same order. 
 ```bash
 phyloai train \
   --training-data simulation_output/site_pattern_frequencies_LG_scheme_training_scheme.npy \
